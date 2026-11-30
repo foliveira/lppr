@@ -14,7 +14,7 @@ import { isoU, isoV, TERRAIN_LIFT, LIFT } from './iso.js'
 import { elevation } from './terrain.js'
 
 // By class: 0 to 3 the roads as app.js draws them, 4 the railway, 5 the Metro, 6 a railway no longer used.
-const HALF = [7.5, 5, 3.5, 2.5, 2.5, 2.3, 2.6]
+export const HALF = [7.5, 5, 3.5, 2.5, 2.5, 2.3, 2.6]
 const TOP = ['#f4cf86', '#fffdf7', '#fbf8f0', '#f6f2e8', '#b9b5ab', '#bdb9b0', '#a9a69d']
 const EDGE = ['#d7a955', '#d9d0bd', '#ddd5c4', '#ddd5c4', '#8f8c85', '#8f8c85', '#7d7a74']
 const CONCRETE = '#d6d2c8'

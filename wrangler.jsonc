@@ -24,5 +24,7 @@
 	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["FeedHub"] }],
 	// The open aircraft feeds do not serve Cloudflare Workers well, so the aircraft are pushed in by the feeder (see
 	// docs/feeder.md). It is let in by a secret, which is not kept in this file: npx wrangler secret put FEED_TOKEN
+	// The vessels come from aisstream.io, which needs a key. It is a secret too: npx wrangler secret put AISSTREAM_KEY
+	// Without it, the vessels are off unless the feeder pushes them in (see docs/api.md).
 	"observability": { "enabled": true }
 }

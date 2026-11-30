@@ -19,6 +19,7 @@ import { placeAirport } from './airport.js'
 import { plantTrees, prepareTrees, drawTrees, drawTreeDots, NEAR } from './trees.js'
 import { busyness, buildNetwork, createTraffic, locate, coveredBy, isHidden } from './cars.js'
 import { isGroundVehicle, vehicleKind, KINDS } from './vehicles.js'
+import { DELAY as VESSEL_DELAY, buildModel, placeAt, addSample, easeTo, serverOffset, hullCentre, headingOf, makingWay, statusKey, typeKey, hullOf, flagName, deckPieces } from './vessels.js'
 import { placeStations } from './stations.js'
 import { placeBridges } from './bridges.js'
 import { planTrains, trainsAt, carsOf, pointAt, inTunnel, trainLabel, KINDS as TRAIN_KINDS } from './trains.js'
@@ -1355,6 +1356,9 @@ function drawTrains(c) {
 // pill in the colour of the train's kind or of its Metro line, with the letter of the kind, or of the Metro line, in a white disc and
 // where the train is going.
 const LABEL_FONT = '600 10px system-ui, sans-serif'
+// Where the labels drawn on #live in this frame are, as [x, y, width, height], so that the vessels' names keep clear.
+const labelBoxes = []
+const overlaps = (a, b) => a[0] < b[0] + b[2] + 2 && b[0] < a[0] + a[2] + 2 && a[1] < b[1] + b[3] + 1 && b[1] < a[1] + a[3] + 1
 const LETTER_FONT = '700 8px system-ui, sans-serif'
 function drawTrainLabels(c) {
 	c.textBaseline = 'middle'
@@ -1369,6 +1373,7 @@ function drawTrainLabels(c) {
 		c.beginPath()
 		c.roundRect(x, y - 7, w, 14, 7)
 		c.fill()
+		labelBoxes.push([x, y - 7, w, 14])
 		if (l.text) {
 			c.textAlign = 'left'
 			c.fillStyle = '#fff'
@@ -1677,6 +1682,8 @@ function drawLive(time) {
 	drawClouds()
 	screen(ctx)
 	screenPos.clear()
+	labelBoxes.length = 0
+	drawVesselRings(ctx)
 	// Aircraft on the ground from the back of the scene to the front, so nearer ones cover farther ones, then those in
 	// the air from the lowest up.
 	const depth = (p) => (p.ground ? isoV(p.x, p.y) : 1e6 + p.alt)
@@ -1784,7 +1791,9 @@ function drawLive(time) {
 		ctx.fill()
 		ctx.fillStyle = p.hex === selected ? '#fff' : '#22303a'
 		ctx.fillText(text, x + 5, y + 0.5)
+		labelBoxes.push([x, y - 8, w, 16])
 	}
+	drawVesselLabels(ctx)
 
 	// Windsocks on their poles, pointing downwind and swinging a little.
 	if (cam.z > 0.8 && weather) {
@@ -1835,12 +1844,17 @@ function drawLive(time) {
 const number = new Intl.NumberFormat(locale)
 const feet = (p) => (p.ground ? t('onGround') : `${number.format(Math.round(p.alt / 25) * 25)} ft`)
 
+// Chooses an aircraft by its hex, or a vessel by SHIP and its MMSI, or nothing. Only one thing is chosen at a time.
 function select(hex) {
-	selected = hex && planes.has(hex) ? hex : null
-	if (!selected) following = false
-	$('airport-page').hidden = !!selected
+	const ship = typeof hex === 'string' && hex.startsWith(SHIP) && vessels.has(hex.slice(SHIP.length)) ? hex.slice(SHIP.length) : null
+	selected = !ship && hex && planes.has(hex) ? hex : null
+	selectedVessel = ship
+	if (!selected && !ship) following = false
+	$('airport-page').hidden = !!(selected || ship)
 	$('plane-page').hidden = !selected
-	$('follow').setAttribute('aria-pressed', String(following))
+	$('vessel-page').hidden = !ship
+	pressFollow()
+	if (ship) $('hud').classList.remove('collapsed')
 	if (selected) {
 		$('hud').classList.remove('collapsed')
 		const p = planes.get(selected)
@@ -1856,6 +1870,16 @@ function select(hex) {
 		}
 	}
 	updatePlanePanel()
+	updateVesselPanel()
+	// Back on the airport's page, the lists are drawn again: they are left alone while something is chosen.
+	if (!selected && !ship) {
+		updateLists()
+		updateVesselList()
+	}
+}
+// The follow buttons of the plane's page and the vessel's show the same thing.
+const pressFollow = () => {
+	for (const id of ['follow', 'vessel-follow']) $(id).setAttribute('aria-pressed', String(following))
 }
 
 function updatePlanePanel() {
@@ -1893,7 +1917,7 @@ function updateLists() {
 	const all = [...planes.values()].filter((p) => p.hdg !== null)
 	$('count-air').textContent = String(all.filter((p) => !p.ground).length)
 	$('count-ground').textContent = String(all.filter((p) => p.ground).length)
-	if (selected) return updatePlanePanel()
+	if (selected || selectedVessel) return updatePlanePanel()
 	const query = $('search').value.trim().toUpperCase()
 	const order = { arriving: 0, departing: 1, runway: 2, taxi: 3, air: 4, parked: 5 }
 	const rows = all
@@ -1936,6 +1960,565 @@ function showPlane(hex) {
 	}
 }
 
+// ---------------------------------------------------------------- vessels
+
+// Boats and ships on the water, from their AIS reports, which the server passes on from aisstream.io (the `vessels`
+// event). They are placed like the aircraft but further behind the feed, with their own rule for a late report, and
+// drawn on #cars as small models with the cars' shading and shadows (vessels.js builds the models); they are picked,
+// ringed and named on #live. A server with no key for aisstream.io and no feeder bringing vessels says they are off,
+// and nothing is shown of them; nor with `?vessels=off`.
+const vessels = new Map()
+const vesselPos = new Map() // where each was drawn on screen, for picking and naming
+const SHIP = 'ship ' // a vessel among the things that can be picked, by its MMSI: a plane's hex has no space in it
+const vesselsOff = params.get('vessels') === 'off'
+let askVessels = !vesselsOff // in the polling fallback, until the server says it has vessels switched off
+let selectedVessel = null
+let vesselSource = ''
+let vesselsStale = false
+let vesselEvents = 0 // how many `vessels` events the stream has brought
+let deckCover = null // what the bridges' decks hide, set once the map is loaded
+// The vessels keep their own clock, from their own snapshots (serverOffset in vessels.js), not the aircraft's.
+const vesselOffsets = []
+let vesselOffset = 0
+const vesselClock = () => Date.now() + vesselOffset
+const num = (n) => (Number.isFinite(n) ? n : null)
+const str = (s) => (typeof s === 'string' ? s.trim() : '')
+const smooth = (k) => (k <= 0 ? 0 : k >= 1 ? 1 : k * k * (3 - 2 * k))
+
+// A snapshot from the server: { now, source, vessels: [...], stale }. With `off` the server has its vessels switched
+// off: all are let go and the section is hidden; on the stream a later snapshot brings them back, and an answer to
+// polling (`polled`) stops the asking for good. One that cannot be read changes nothing. A vessel the server no
+// longer lists is let go. What a vessel is (its name, type, size) is taken from the newest report; what it is doing
+// goes with each report, and is taken up when the drawn vessel gets to it (placeVessels).
+function applyVessels(data, polled = false) {
+	try {
+		if (vesselsOff || !map || !data || typeof data !== 'object') return
+		if (data.off === true) {
+			if (polled) askVessels = false
+			vessels.clear()
+			vesselPos.clear()
+			if (selectedVessel) select(null)
+			$('vessels-section').hidden = true
+			return
+		}
+		if (!Array.isArray(data.vessels)) return
+		vesselOffset = serverOffset(vesselOffsets, data.now, Date.now())
+		const now = Number.isFinite(data.now) ? data.now : vesselClock()
+		if (typeof data.source === 'string' && data.source) vesselSource = data.source
+		vesselsStale = data.stale === true
+		const listed = new Set()
+		for (const r of data.vessels) {
+			if (!r || typeof r !== 'object') continue
+			const mmsi = String(r.mmsi ?? '')
+			if (!/^\d{9}$/.test(mmsi) || !Number.isFinite(r.lat) || !Number.isFinite(r.lon)) continue
+			listed.add(mmsi)
+			let v = vessels.get(mmsi)
+			if (!v) {
+				v = { mmsi, samples: [], state: null, heard: 0, snap: false, x: 0, y: 0, hdg: null, shown: 1, model: null, key: '', grow: null, nav: null, sog: null, cog: null, heading: null, moving: false }
+				vessels.set(mmsi, v)
+			}
+			Object.assign(v, { name: str(r.name), callsign: str(r.callsign), type: Number.isInteger(r.type) ? r.type : null, dim: Array.isArray(r.dim) ? r.dim : null, draught: num(r.draught), dest: str(r.dest), imo: Number.isFinite(r.imo) ? r.imo : null })
+			const sog = num(r.sog)
+			const cog = num(r.cog)
+			const heading = num(r.heading)
+			const nav = Number.isInteger(r.nav) ? r.nav : null
+			const moving = makingWay(sog, nav)
+			const t = now - (num(r.seen) ?? 0) * 1000
+			v.heard = Math.max(v.heard, t)
+			const [x, y] = project(r.lat, r.lon)
+			const s = { t, x, y, hdg: headingOf(heading, cog, moving, v.samples.at(-1)?.hdg), cog, sog, heading, nav, moving }
+			if (addSample(v.samples, s) === 'gap') v.snap = true
+			if (!v.state) takeState(v, s)
+			remodel(v)
+		}
+		for (const mmsi of vessels.keys()) {
+			if (listed.has(mmsi)) continue
+			vessels.delete(mmsi)
+			if (selectedVessel === mmsi) select(null)
+		}
+		$('vessels-section').hidden = false
+		updateVesselList()
+	} catch (err) {
+		console.warn('vessels: a snapshot could not be read', err)
+	}
+}
+
+// What a vessel is doing as it is drawn, from the report its place is worked out from: its status, speed and course,
+// and with them its lights, sails, gear and wake.
+function takeState(v, s) {
+	if (v.state === s) return
+	v.state = s
+	Object.assign(v, { nav: s.nav, sog: s.sog, cog: s.cog, heading: s.heading, moving: s.moving })
+	remodel(v)
+}
+
+// The model is built again only when what it is built from changes: what the vessel is, or what it is doing. One
+// that changes size (the usual size of its kind giving way to its own, once that is heard) grows or shrinks to it
+// over a second instead of jumping.
+function remodel(v) {
+	const key = `${v.type}|${v.dim}|${v.draught}|${v.nav}|${v.moving}`
+	if (key === v.key) return
+	v.key = key
+	const old = v.model
+	v.model = buildModel(v)
+	const m = v.model
+	if (old && (old.len !== m.len || old.beam !== m.beam || old.ahead !== m.ahead || old.right !== m.right)) v.grow = { len: old.len, beam: old.beam, ahead: old.ahead, right: old.right, t: 0 }
+}
+
+// The middle of a vessel's hull as it is drawn, for the camera to aim at.
+const shipCentre = (v) => hullCentre(v.x, v.y, v.hdg ?? 0, v.model?.ahead, v.model?.right)
+
+// Where each vessel is drawn: between its reports, or carried on for a while past the last (vessels.js), eased
+// towards that place so that a late report does not make it jump, but put there at once after a gap in its reports
+// or a while with no frames (`idle`, in milliseconds).
+function placeVessels(dt, idle) {
+	const T = vesselClock() - VESSEL_DELAY
+	for (const v of vessels.values()) {
+		if (!v.samples.length) continue
+		const at = placeAt(v.samples, T)
+		takeState(v, v.samples[at.i])
+		easeTo(v, at, dt, { snap: v.snap, idle })
+		v.snap = false
+		if (v.grow) v.grow.t += dt
+	}
+}
+
+// Whether a vessel is behind a building or under a bridge's deck, so that it is not painted over them: from points
+// along its keel, each looked at twice, at the waterline and halfway up its hull and superstructure. A point halfway
+// up is drawn where the ground a little further back is, so it is hidden only if what is in front stands taller than
+// that. Hidden where a third of its keel is: a small boat behind a warehouse or under a deck fades, while a cruise
+// ship stays in sight behind the low building on its pier. The points are a few metres apart, so that a third is a
+// third of the hull and not only its bow. Worked out again only when it has moved or turned, or its model changed.
+const SCREEN_UP = ground(0, -1) // the way across the map that is up the screen, a step for each iso unit
+function vesselHidden(v, cx, cy, ux, uy) {
+	const key = `${v.key}|${Math.round(cx / 2)},${Math.round(cy / 2)},${Math.round(v.hdg / 4)}`
+	if (v.coverKey === key) return v.covered
+	v.coverKey = key
+	const half = v.model.len / 2
+	const up = v.model.body * 0.5 * LIFT
+	const cover = (x, y) => !!(covered?.(x, y) || deckCover?.(x, y))
+	const n = clamp(Math.ceil(v.model.len / 5), 3, 12)
+	let count = 0
+	for (let i = 0; i <= n; i++) {
+		const x = cx + ux * (-half + (2 * half * i) / n)
+		const y = cy + uy * (-half + (2 * half * i) / n)
+		if (cover(x, y) && cover(x + SCREEN_UP[0] * up, y + SCREEN_UP[1] * up)) count++
+	}
+	v.covered = count * 3 >= n + 1
+	return v.covered
+}
+
+// The vessels on the map, from the farthest to the nearest, on #cars after the cars: a ship is larger than the cars
+// on the quays around it, and it is worse to see a car drawn across a ship than a car hidden by one.
+function drawVessels(dt, time) {
+	vesselPos.clear()
+	if (!vessels.size) return
+	const c = ctxCars
+	screen(c)
+	const view = worldView()
+	const list = []
+	for (const v of vessels.values()) {
+		if (v.hdg === null || !v.model || !onIsland(v.x, v.y)) continue
+		const m = v.model
+		const g = v.grow && v.grow.t < 1.2 ? v.grow : null
+		const e = g ? smooth(g.t / 1.2) : 1
+		const ahead = g ? g.ahead + (m.ahead - g.ahead) * e : m.ahead
+		const right = g ? g.right + (m.right - g.right) * e : m.right
+		const ux = Math.sin(v.hdg * rad)
+		const uy = -Math.cos(v.hdg * rad)
+		const [cx, cy] = hullCentre(v.x, v.y, v.hdg, ahead, right)
+		const reach = m.len / 2 + m.height
+		if (cx < view.x0 - reach || cx > view.x1 + reach || cy < view.y0 - reach || cy > view.y1 + reach) continue
+		v.shown = clamp(v.shown + (vesselHidden(v, cx, cy, ux, uy) ? -1 : 1) * dt * 4, 0, 1)
+		list.push({ v, cx, cy, ux, uy, sa: g ? (g.len + (m.len - g.len) * e) / m.len : 1, sr: g ? (g.beam + (m.beam - g.beam) * e) / m.beam : 1 })
+	}
+	list.sort((p, q) => isoV(p.cx, p.cy) - isoV(q.cx, q.cy))
+	for (const item of list) drawVessel(c, item, time)
+	c.globalAlpha = 1
+}
+
+// One vessel: from far away a short stroke in its hull's colour; nearer, its wake and shadow on the water, then its
+// model, the hull first and the rest from the farthest block to the nearest, and at night its lights. `sa` and `sr`
+// stretch it along and across while it grows to a new size.
+function drawVessel(c, { v, cx, cy, ux, uy, sa, sr }) {
+	const m = v.model
+	const z = cam.z
+	const [ma, mb, mc, md] = M
+	const dark = night * 0.7
+	const lit = night > 0.35
+	// On the water, which is at the sea's level everywhere on the map.
+	const [sx, sy] = lifted(cx, cy)
+	const fx = (ma * ux + mc * uy) * z * sa
+	const fy = (mb * ux + md * uy) * z * sa
+	const rx = (-ma * uy + mc * ux) * z * sr
+	const ry = (-mb * uy + md * ux) * z * sr
+	const up = LIFT * z
+	const h = m.len / 2
+	const w = m.beam / 2
+	const X = (a, r) => sx + fx * a + rx * r
+	const Y = (a, r, zz) => sy + fy * a + ry * r - zz * up
+	vesselPos.set(v.mmsi, { sx, sy, mid: sy - Math.min(m.height * 0.4, m.free + 6) * up, ex: Math.abs(fx * h) + Math.abs(rx * w), ring: h * sa * z, beam: w * z, bow: [X(h, 0), Y(h, 0, 0)], stern: [X(-h, 0), Y(-h, 0, 0)], shown: v.shown })
+	const alpha = v.shown
+	if (alpha < 0.03) return
+	c.globalAlpha = alpha
+	if (m.len * z < 6) {
+		// A short stroke, never shorter than three pixels nor thinner than two, edged so that a white hull shows on
+		// the water. At night it is a light.
+		const span = Math.hypot(fx * h, fy * h)
+		const k = span < 1.5 ? 1.5 / Math.max(span, 0.01) : 1
+		const width = Math.max(2, m.beam * z)
+		c.lineCap = 'round'
+		c.beginPath()
+		c.moveTo(sx - fx * h * k, sy - fy * h * k)
+		c.lineTo(sx + fx * h * k, sy + fy * h * k)
+		c.strokeStyle = `rgb(24 36 46 / ${0.5 * (1 - night * 0.5)})`
+		c.lineWidth = width + 1.6
+		c.stroke()
+		c.strokeStyle = shade(m.colour, 0.05, dark)
+		c.lineWidth = width
+		c.stroke()
+		if (lit) {
+			c.globalAlpha = alpha * night
+			c.fillStyle = '#fff6e0'
+			c.fillRect(sx - 1.1, sy - 2.1, 2.2, 2.2)
+		}
+		return
+	}
+	// The way the viewer and the sun lie in the vessel's own frame, for which walls are seen and which are lit.
+	const P = { X, Y, z, up, dark, lit, du: ux * VIEWER[0] + uy * VIEWER[1], dr: -uy * VIEWER[0] + ux * VIEWER[1], su: ux * SUN[0] + uy * SUN[1], sr: -uy * SUN[0] + ux * SUN[1] }
+	// Its wake, longer the faster it goes, and close up the bow wave folding back from the stem. Not at anchor nor
+	// at its berth, whatever speed it reports.
+	if (v.moving && v.nav !== 1 && v.nav !== 5) {
+		const speed = v.sog * KT
+		const length = Math.min(speed * 6 + m.len * 0.4, m.len * 2.5 + 10)
+		const w0 = w * 0.85
+		const w1 = w0 + length * 0.25
+		const fade = 1 - 0.65 * night
+		const g = c.createLinearGradient(X(-h, 0), Y(-h, 0, 0), X(-h - length, 0), Y(-h - length, 0, 0))
+		g.addColorStop(0, `rgb(255 255 255 / ${0.34 * fade})`)
+		g.addColorStop(1, 'rgb(255 255 255 / 0)')
+		c.fillStyle = g
+		c.beginPath()
+		c.moveTo(X(-h, w0), Y(-h, w0, 0))
+		c.lineTo(X(-h - length, w1), Y(-h - length, w1, 0))
+		c.lineTo(X(-h - length, -w1), Y(-h - length, -w1, 0))
+		c.lineTo(X(-h, -w0), Y(-h, -w0, 0))
+		c.fill()
+		const bow = Math.min(speed * 1.6, m.len * 0.35)
+		if (bow * z > 3) {
+			c.strokeStyle = `rgb(255 255 255 / ${0.75 * fade})`
+			c.lineWidth = Math.max(0.8, Math.min(2, m.beam * 0.04) * z)
+			c.lineCap = 'round'
+			c.beginPath()
+			for (const s of [-1, 1]) {
+				c.moveTo(X(h, 0), Y(h, 0, 0))
+				c.quadraticCurveTo(X(h - bow * 0.4, s * w * 0.9), Y(h - bow * 0.4, s * w * 0.9, 0), X(h - bow, s * (w + bow * 0.3)), Y(h - bow, s * (w + bow * 0.3), 0))
+			}
+			c.stroke()
+		}
+	}
+	// Its shadow on the water, to the east like every shadow on the map: each tall part's outline swept from the
+	// height of its foot to that of its top, all filled as one.
+	const ox = (ma * SHADOW[0] + mc * SHADOW[1]) * z
+	const oy = (mb * SHADOW[0] + md * SHADOW[1]) * z
+	c.fillStyle = `rgb(40 30 24 / ${0.22 * (1 - night)})`
+	c.beginPath()
+	for (const { pts, z0, z1 } of m.casters) {
+		for (let i = 0; i <= 3; i++) {
+			const hh = z0 + ((z1 - z0) * i) / 3
+			for (let j = 0; j < pts.length; j += 2) {
+				const px = X(pts[j], pts[j + 1]) + ox * hh
+				const py = sy + fy * pts[j] + ry * pts[j + 1] + oy * hh
+				if (j) c.lineTo(px, py)
+				else c.moveTo(px, py)
+			}
+			c.closePath()
+		}
+	}
+	c.fill()
+	for (const block of blockOrder(m, v.hdg, P)) for (const part of block.parts) paintPart(c, part, P)
+	if (lit && m.lights.length) {
+		// The lights, each with a faint glow round it so that it shows from further away.
+		const r = Math.max(1, 0.3 * z)
+		for (const l of m.lights) {
+			const lx = X(l.a, l.r)
+			const ly = Y(l.a, l.r, l.z)
+			c.fillStyle = l.colour
+			c.globalAlpha = alpha * night * 0.3
+			c.beginPath()
+			c.arc(lx, ly, r * 3, 0, Math.PI * 2)
+			c.fill()
+			c.globalAlpha = alpha * night
+			c.fillRect(lx - r, ly - r, 2 * r, 2 * r)
+		}
+	}
+}
+
+// The order the blocks of a model are painted in: the hull's first, then from the farthest to the nearest. Kept until
+// the vessel turns.
+function blockOrder(m, hdg, P) {
+	const turned = Math.round(hdg)
+	if (m.order?.hdg === turned) return m.order.list
+	const rest = m.blocks.slice(1).sort((p, q) => p.a * P.du + p.r * P.dr - (q.a * P.du + q.r * P.dr))
+	m.order = { hdg: turned, list: [m.blocks[0], ...rest] }
+	return m.order.list
+}
+
+// One part of a model (see vessels.js), left out until the map is zoomed in far enough to see it if it is a fine one.
+function paintPart(c, p, P) {
+	if ((p.from && P.z < p.from) || (p.to && P.z >= p.to)) return
+	if (p.type === 'solid') return paintSolid(c, p, P)
+	const pts = p.pts
+	c.beginPath()
+	for (let i = 0; i < pts.length; i += 3) {
+		const x = P.X(pts[i], pts[i + 1])
+		const y = P.Y(pts[i], pts[i + 1], pts[i + 2])
+		if (i) c.lineTo(x, y)
+		else c.moveTo(x, y)
+	}
+	if (p.type === 'line') {
+		c.strokeStyle = shade(p.colour, 0.15, P.dark)
+		c.lineWidth = Math.max(p.min, p.width * P.z)
+		c.lineCap = c.lineJoin = 'round'
+		c.stroke()
+		return
+	}
+	// A flat shape, a sail: lit if the side turned to the viewer is turned to the sun too. Sailcloth lets the light
+	// through, so its side in shade is not much darker.
+	const [na, nr] = p.n
+	const facing = na * P.du + nr * P.dr >= 0 ? 1 : -1
+	c.fillStyle = shade(p.colour, (na * P.su + nr * P.sr) * facing > 0 ? 0.03 : 0.13, P.dark)
+	c.fill()
+}
+
+// A solid, as the buildings and the cars are drawn: the walls turned to the viewer, lighter where the sun falls on
+// them and darker where it does not, the strips of paint and glass along them, then the top.
+function paintSolid(c, s, P) {
+	const { lo, hi, z0, z1, normals } = s
+	const n = lo.length
+	const { X, Y } = P
+	for (const sunlit of [true, false]) {
+		c.beginPath()
+		let any = false
+		for (let i = 0; i < n; i += 2) {
+			if (normals[i] * P.du + normals[i + 1] * P.dr <= 0 || normals[i] * P.su + normals[i + 1] * P.sr > 0 !== sunlit) continue
+			const j = (i + 2) % n
+			c.moveTo(X(lo[i], lo[i + 1]), Y(lo[i], lo[i + 1], z0))
+			c.lineTo(X(lo[j], lo[j + 1]), Y(lo[j], lo[j + 1], z0))
+			c.lineTo(X(hi[j], hi[j + 1]), Y(hi[j], hi[j + 1], z1))
+			c.lineTo(X(hi[i], hi[i + 1]), Y(hi[i], hi[i + 1], z1))
+			any = true
+		}
+		if (!any) continue
+		c.fillStyle = shade(s.colour, sunlit ? 0.1 : 0.32, P.dark)
+		c.fill()
+	}
+	const glass = s.windows && s.windows[0][1] - s.windows[0][0] >= 0.9 / P.up
+	if (s.stripe || glass) {
+		// A strip from zz0 to zz1 up a wall, taken in from the wall's ends by `inset` of its length.
+		const strip = (i, j, zz0, zz1, inset, fill) => {
+			const t0 = (zz0 - z0) / (z1 - z0)
+			const t1 = (zz1 - z0) / (z1 - z0)
+			const at = (k, t) => [lo[k] + (hi[k] - lo[k]) * t, lo[k + 1] + (hi[k + 1] - lo[k + 1]) * t]
+			const [a0, r0] = at(i, t0)
+			const [b0, q0] = at(j, t0)
+			const [a1, r1] = at(i, t1)
+			const [b1, q1] = at(j, t1)
+			const e = inset
+			c.fillStyle = fill
+			c.beginPath()
+			c.moveTo(X(a0 + (b0 - a0) * e, r0 + (q0 - r0) * e), Y(a0 + (b0 - a0) * e, r0 + (q0 - r0) * e, zz0))
+			c.lineTo(X(b0 + (a0 - b0) * e, q0 + (r0 - q0) * e), Y(b0 + (a0 - b0) * e, q0 + (r0 - q0) * e, zz0))
+			c.lineTo(X(b1 + (a1 - b1) * e, q1 + (r1 - q1) * e), Y(b1 + (a1 - b1) * e, q1 + (r1 - q1) * e, zz1))
+			c.lineTo(X(a1 + (b1 - a1) * e, r1 + (q1 - r1) * e), Y(a1 + (b1 - a1) * e, r1 + (q1 - r1) * e, zz1))
+			c.fill()
+		}
+		for (let i = 0; i < n; i += 2) {
+			if (normals[i] * P.du + normals[i + 1] * P.dr <= 0) continue
+			const j = (i + 2) % n
+			const k = normals[i] * P.su + normals[i + 1] * P.sr > 0 ? 0.1 : 0.32
+			if (s.stripe) strip(i, j, s.stripe[0], s.stripe[1], 0, shade(s.stripe[2], k, P.dark))
+			if (glass) for (const [g0, g1] of s.windows) strip(i, j, g0, g1, 0.06, P.lit && s.glow ? '#f4d79a' : shade(GLASS, k * 0.5, P.dark))
+		}
+	}
+	if (s.top === null) return
+	c.beginPath()
+	for (let i = 0; i < n; i += 2) {
+		if (i) c.lineTo(X(hi[i], hi[i + 1]), Y(hi[i], hi[i + 1], z1))
+		else c.moveTo(X(hi[i], hi[i + 1]), Y(hi[i], hi[i + 1], z1))
+	}
+	c.fillStyle = shade(s.top, 0, P.dark)
+	c.fill()
+}
+
+// The rings on #live, under the aircraft: a ring lying flat on the water round the vessel chosen or pointed at.
+function drawVesselRings(c) {
+	for (const [mmsi, at] of vesselPos) {
+		const chosen = mmsi === selectedVessel
+		if (!chosen && SHIP + mmsi !== hovered) continue
+		const r = at.ring + 7
+		c.strokeStyle = chosen ? '#c8452f' : 'rgb(34 48 58 / 0.5)'
+		c.lineWidth = 2
+		c.setLineDash(chosen ? [] : [4, 4])
+		c.beginPath()
+		c.ellipse(at.sx, at.sy, r, r * TILT, 0, 0, Math.PI * 2)
+		c.stroke()
+		c.setLineDash([])
+	}
+}
+
+// The vessels' names on #live, after the aircraft's and the trains', which keep their places (`labelBoxes`). As for
+// the aircraft: the vessel chosen or pointed at, those making way, and the rest once zoomed in; one behind a building
+// only when chosen or pointed at. The chosen and the pointed-at are always named and come first, then those making
+// way, then the rest, larger ones first; any other name that would overlap one already placed is left out, so that a
+// crowd of ships seen from far away does not make a heap of names.
+function drawVesselLabels(c) {
+	if (!vesselPos.size) return
+	const list = []
+	for (const [mmsi, at] of vesselPos) {
+		const v = vessels.get(mmsi)
+		if (!v) continue
+		const chosen = mmsi === selectedVessel
+		const rank = chosen ? 0 : SHIP + mmsi === hovered ? 1 : v.moving ? 2 : 3
+		if (rank > 1 && !((v.moving || cam.z > 0.9) && at.shown > 0.3)) continue
+		list.push({ v, at, chosen, rank })
+	}
+	list.sort((p, q) => p.rank - q.rank || q.v.model.len - p.v.model.len)
+	c.font = '600 11px system-ui, sans-serif'
+	c.textBaseline = 'middle'
+	c.textAlign = 'left'
+	for (const { v, at, chosen, rank } of list) {
+		const label = vesselName(v)
+		const width = c.measureText(label).width + 10
+		const x = at.sx + Math.min(at.ex, 200) + 6
+		const y = at.mid - 8
+		if (x > W + 20 || x + width < -20 || y < -20 || y > H + 20) continue
+		const box = [x, y - 8, width, 16]
+		if (rank > 1 && labelBoxes.some((b) => overlaps(b, box))) continue
+		labelBoxes.push(box)
+		c.fillStyle = chosen ? '#c8452f' : 'rgb(255 255 255 / 0.93)'
+		c.beginPath()
+		c.roundRect(x, y - 8, width, 16, 8)
+		c.fill()
+		c.fillStyle = chosen ? '#fff' : '#22303a'
+		c.fillText(label, x + 5, y + 0.5)
+	}
+}
+
+// The vessel under a point of the screen, and how far from it: near its keel, at the waterline or halfway up.
+function pickVessel(sx, sy) {
+	let best = null
+	let bestD = Infinity
+	const toSegment = (px, py, a, b) => {
+		const dx = b[0] - a[0]
+		const dy = b[1] - a[1]
+		const k = clamp(((px - a[0]) * dx + (py - a[1]) * dy) / (dx * dx + dy * dy || 1), 0, 1)
+		return Math.hypot(px - a[0] - dx * k, py - a[1] - dy * k)
+	}
+	for (const [mmsi, at] of vesselPos) {
+		const lift = at.mid - at.sy
+		const d = Math.min(toSegment(sx, sy, at.bow, at.stern), toSegment(sx, sy - lift, at.bow, at.stern))
+		if (d < Math.max(14, at.beam + 6) && d < bestD) {
+			bestD = d
+			best = SHIP + mmsi
+		}
+	}
+	return { key: best, d: bestD }
+}
+
+const vesselName = (v) => v.name || v.mmsi
+const knots = (sog) => t('knots', { n: number.format(Math.round(sog * 10) / 10) })
+// What it is doing, for the list: moored, at anchor, or its speed.
+function doing(v) {
+	const key = statusKey(v.nav, v.sog)
+	if (key === 'vsMoored' || key === 'vsAnchor') return t(key)
+	if (v.sog !== null) return knots(v.sog)
+	return key ? t(key) : ''
+}
+
+// The Vessels section of the panel: those on the map, the ones making way first, then those at anchor, then the
+// rest, each by name. The search box filters it by name, MMSI or call sign.
+function updateVesselList() {
+	if (vesselsOff) return
+	if (selected || selectedVessel) return updateVesselPanel()
+	const query = $('search').value.trim().toUpperCase()
+	const order = (v) => (v.moving ? 0 : v.nav === 1 ? 1 : 2)
+	const rows = [...vessels.values()]
+		.filter((v) => {
+			const s = v.samples.at(-1)
+			return s && onIsland(s.x, s.y)
+		})
+		.filter((v) => !query || v.name.toUpperCase().includes(query) || v.mmsi.includes(query) || v.callsign.toUpperCase().includes(query))
+		.sort((a, b) => order(a) - order(b) || vesselName(a).localeCompare(vesselName(b)))
+	$('vessels-count').textContent = rows.length ? String(rows.length) : ''
+	$('vessels-empty').hidden = rows.length > 0
+	// With its link to aisstream.io down, a server that lists nothing is not listening, which is not the same.
+	$('vessels-empty').textContent = query ? t('noMatch', { q: query }) : vesselsStale && !vessels.size ? t('vesselsDown') : t('noVessels')
+	$('vessels').replaceChildren(
+		...rows.slice(0, 80).map((v) => {
+			const li = document.createElement('li')
+			const button = document.createElement('button')
+			button.type = 'button'
+			button.dataset.mmsi = v.mmsi
+			const b = document.createElement('b')
+			b.textContent = vesselName(v)
+			const kind = document.createElement('span')
+			kind.textContent = t(typeKey(v.type) ?? 'vessel')
+			const what = document.createElement('span')
+			what.textContent = doing(v)
+			button.append(b, kind, what)
+			li.append(button)
+			return li
+		}),
+	)
+}
+
+// The vessel's page: what AIS says of it. What it does not say shows as a dash. What it is doing is what the drawn
+// vessel is doing (takeState); when it was last heard is from its newest report.
+function updateVesselPanel() {
+	const v = selectedVessel && vessels.get(selectedVessel)
+	if (!v) return
+	const none = '–'
+	const degrees = (n) => (n === null ? none : `${String(Math.round(n) % 360).padStart(3, '0')}°`)
+	const status = statusKey(v.nav, v.sog)
+	$('v-name').textContent = vesselName(v)
+	$('v-status').textContent = status ? t(status) : t('unknown')
+	$('v-type').textContent = typeKey(v.type) ? t(typeKey(v.type)) : none
+	$('v-flag').textContent = flagName(v.mmsi, locale, t) || none
+	$('v-dest').textContent = v.dest || none
+	$('v-sog').textContent = v.sog === null ? none : knots(v.sog)
+	$('v-cog').textContent = degrees(v.cog)
+	$('v-hdg').textContent = degrees(v.heading)
+	$('v-size').textContent = hullOf(v.dim).known ? `${number.format(v.dim[0] + v.dim[1])} × ${number.format(v.dim[2] + v.dim[3])} m` : none
+	$('v-draught').textContent = v.draught > 0 ? `${number.format(v.draught)} m` : none
+	$('v-callsign').textContent = v.callsign || none
+	$('v-mmsi').textContent = v.mmsi
+	$('v-imo').textContent = v.imo ? String(v.imo) : none
+	// A ship at its berth reports every few minutes, so "last heard" is often minutes, not seconds.
+	const age = Math.max(0, Math.round((vesselClock() - v.heard) / 1000))
+	$('v-fresh').textContent = age < 30 ? t('live') : age <= 90 ? t('lastHeard', { n: age }) : t('lastHeardMin', { n: Math.round(age / 60) })
+	// The server's link to aisstream.io is down: said here, quietly, and not on the page-wide notice.
+	const source = vesselSource || 'aisstream.io'
+	$('v-source').textContent = vesselsStale ? t('aisStale', { source }) : source
+}
+
+// Chooses a vessel and brings it into view, near enough to see it as a model.
+function showVessel(mmsi) {
+	const v = vessels.get(mmsi)
+	if (!v || !v.samples.length) return
+	if (v.hdg === null) easeTo(v, placeAt(v.samples, vesselClock() - VESSEL_DELAY), 0)
+	select(SHIP + mmsi)
+	const [hx, hy] = shipCentre(v)
+	const at = lifted(hx, hy)
+	if (at[0] < 300 || at[1] < 60 || at[0] > W - 60 || at[1] > H - 60 || cam.z < 0.25) {
+		cam.x = hx
+		cam.y = hy
+		cam.z = Math.max(cam.z, clamp(120 / v.model.len, 0.6, 2.5))
+		constrain()
+		urgent = true
+	}
+}
+
 // ---------------------------------------------------------------- input
 
 function pick(sx, sy) {
@@ -1948,7 +2531,8 @@ function pick(sx, sy) {
 			best = hex
 		}
 	}
-	return best
+	// An aircraft within its own reach wins, even over a large ship, whose reach runs the length of its keel.
+	return best || pickVessel(sx, sy).key
 }
 
 const pointers = new Map()
@@ -1988,7 +2572,7 @@ live.addEventListener('pointermove', (e) => {
 	if (moved > 4) {
 		live.classList.add('dragging')
 		following = false
-		$('follow').setAttribute('aria-pressed', 'false')
+		pressFollow()
 		pan(-dx, -dy)
 		constrain()
 	}
@@ -2016,8 +2600,9 @@ live.addEventListener('dblclick', (e) => zoomAt(e.clientX, e.clientY, 1.8))
 addEventListener('keydown', (e) => {
 	if (e.target instanceof HTMLInputElement) {
 		if (e.key === 'Enter') {
-			const first = $('flights').querySelector('button')
-			if (first) showPlane(first.dataset.hex)
+			const first = $('flights').querySelector('button') || $('vessels').querySelector('button')
+			if (first?.dataset.hex) showPlane(first.dataset.hex)
+			else if (first) showVessel(first.dataset.mmsi)
 		}
 		return
 	}
@@ -2035,14 +2620,14 @@ addEventListener('keydown', (e) => {
 })
 addEventListener('resize', resize)
 
-$('back').addEventListener('click', () => {
-	select(null)
-	updateLists()
-})
-$('follow').addEventListener('click', () => {
-	following = !following
-	$('follow').setAttribute('aria-pressed', String(following))
-})
+$('back').addEventListener('click', () => select(null))
+$('vessel-back').addEventListener('click', () => select(null))
+for (const id of ['follow', 'vessel-follow']) {
+	$(id).addEventListener('click', () => {
+		following = !following
+		pressFollow()
+	})
+}
 $('labels').setAttribute('aria-pressed', String(labels))
 $('labels').addEventListener('click', () => setLabels(!labels))
 $('collapse').addEventListener('click', () => {
@@ -2055,6 +2640,15 @@ $('flights').addEventListener('click', (e) => {
 	if (button) showPlane(button.dataset.hex)
 })
 $('search').addEventListener('input', updateLists)
+$('vessels').addEventListener('click', (e) => {
+	const button = e.target.closest('button')
+	if (button) showVessel(button.dataset.mmsi)
+})
+$('search').addEventListener('input', () => {
+	updateVesselList()
+	// A search that finds vessels opens their section, so that what it found can be seen.
+	if ($('search').value.trim() && $('vessels').childElementCount) $('vessels-section').open = true
+})
 
 // ---------------------------------------------------------------- live data
 
@@ -2070,12 +2664,18 @@ const getJson = (url) => fetch(url).then((r) => (r.ok ? r.json() : null), () => 
 function startPolling() {
 	if (polling) return
 	let weatherAt = 0
+	let vesselsAt = 0
 	const tick = async () => {
 		if (document.hidden) return
 		applyAircraft(await getJson('/api/aircraft'))
 		if (Date.now() - weatherAt > 5 * 60000) {
 			weatherAt = Date.now()
 			applyWeather(await getJson('/api/weather'))
+		}
+		// The vessels every ten seconds, until the server says it has them switched off.
+		if (askVessels && Date.now() - vesselsAt > 10000) {
+			vesselsAt = Date.now()
+			applyVessels(await getJson('/api/vessels').catch(() => null), true)
 		}
 	}
 	tick()
@@ -2099,6 +2699,23 @@ function connect() {
 	}
 	stream.addEventListener('aircraft', parsed(applyAircraft))
 	stream.addEventListener('weather', parsed(applyWeather))
+	if (!vesselsOff) {
+		const opened = stream
+		stream.addEventListener('vessels', (e) => {
+			vesselEvents++
+			parsed(applyVessels)(e)
+		})
+		// A server with vessels on sends a newcomer its vessels at once, even when it has none, and one with them off
+		// sends nothing. So each time the stream opens, a page that hears nothing for 3 seconds takes the vessels to be
+		// off: one whose server came back without them, or that was hidden when it said so, does not keep showing the
+		// vessels it had.
+		stream.addEventListener('open', () => {
+			const before = vesselEvents
+			setTimeout(() => {
+				if (stream === opened && vesselEvents === before) applyVessels({ off: true })
+			}, 3000)
+		})
+	}
 	// The browser reconnects by itself after an error. A stream that keeps failing without ever delivering (a proxy
 	// that will not pass it, say) is given up on.
 	stream.onerror = () => {
@@ -2126,8 +2743,19 @@ function frame(time) {
 		for (const p of planes.values()) place(p, T, dt)
 		for (const v of vehicles.values()) place(v, T, dt)
 	}
+	placeVessels(dt, took)
 	if (following && selected && planes.has(selected)) {
 		const [x, y] = aim(planes.get(selected))
+		if (Math.hypot(x - cam.x, y - cam.y) * cam.z > 0.5) {
+			cam.x = x
+			cam.y = y
+			constrain()
+		}
+	}
+	// A vessel is on the water, at the sea's level, so the point to aim at is the middle of its hull.
+	const ship = following && selectedVessel && vessels.get(selectedVessel)
+	if (ship && ship.hdg !== null) {
+		const [x, y] = shipCentre(ship)
 		if (Math.hypot(x - cam.x, y - cam.y) * cam.z > 0.5) {
 			cam.x = x
 			cam.y = y
@@ -2140,6 +2768,7 @@ function frame(time) {
 		updateNight()
 		busy = busyness()
 		if (selected) updatePlanePanel()
+		if (selectedVessel) updateVesselPanel()
 	}
 	moveClouds(dt)
 	const moved = cam.x !== seen.x || cam.y !== seen.y || cam.z !== seen.z
@@ -2153,6 +2782,7 @@ function frame(time) {
 	// At rest once the camera has not moved for a moment (and not in this frame, however long the last one took).
 	tiles(time, !moved && time - lastMove > 150, took)
 	drawCars(dt, time)
+	drawVessels(dt, time)
 	drawLive(time)
 }
 
@@ -2422,6 +3052,8 @@ async function start() {
 	drawn.push(...placeStations(map, onIsland))
 	const bridges = placeBridges(map, onIsland)
 	drawn.push(...bridges.drawings)
+	// What hides the vessels besides the buildings: the bridges' decks over the water.
+	deckCover = coveredBy(deckPieces(map.bridges || []))
 	map.labels.push(...bridges.labels)
 	paths = buildPaths(drawn, trees)
 	startCars(hidden)
@@ -2452,4 +3084,5 @@ start().catch((err) => {
 })
 
 // A handle for poking at the model from the console.
-window.lppr = { cam, planes, vehicles, select: showPlane, toScreen, toWorld, get map() { return map } }
+// `feedVessels` takes a snapshot as the server sends it, to try the vessels without a key for aisstream.io.
+window.lppr = { cam, planes, vehicles, vessels, select: showPlane, showVessel, feedVessels: applyVessels, toScreen, toWorld, get map() { return map } }

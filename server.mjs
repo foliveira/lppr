@@ -12,8 +12,9 @@ import { Hub, sse } from './src/hub.mjs'
 const PORT = +process.env.PORT || 8020
 const PUBLIC = join(fileURLToPath(new URL('.', import.meta.url)), 'public')
 
-// The one Hub that asks upstream on behalf of every connected browser.
-const hub = new Hub()
+// The one Hub that asks upstream on behalf of every connected browser. The vessels need a key for aisstream.io
+// (see docs/api.md); without one they are off.
+const hub = new Hub({ aisKey: process.env.AISSTREAM_KEY })
 
 const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.ico': 'image/x-icon', '.webp': 'image/webp' }
 const zipped = new Map()
@@ -73,6 +74,7 @@ createServer(async (req, res) => {
 		}
 		if (url.pathname === '/api/aircraft') return sendJson(req, res, 200, await hub.aircraftNow())
 		if (url.pathname === '/api/weather') return sendJson(req, res, 200, await hub.weatherNow(), 'public, max-age=60')
+		if (url.pathname === '/api/vessels') return sendJson(req, res, 200, hub.vesselsNow())
 		if (url.pathname === '/api/flight') {
 			const query = flightQuery(url.searchParams)
 			if (!query) return sendJson(req, res, 400, { error: 'bad hex or callsign' })

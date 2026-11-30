@@ -1,5 +1,5 @@
-// Shared by the tests: a stand-in for fetch, canned upstream answers, and ways to let promises settle and to move a
-// mocked clock. Nothing here reaches the network.
+// Shared by the tests: stand-ins for fetch and for the vessels' WebSocket, canned upstream answers, and ways to let
+// promises settle and to move a mocked clock. Nothing here reaches the network.
 import { before, after } from 'node:test'
 
 export const FI = 'opendata.adsb.fi'
@@ -7,20 +7,98 @@ export const LOL = 'api.adsb.lol'
 export const WX = 'aviationweather.gov'
 export const DB = 'api.adsbdb.com'
 
-// Between tests fetch refuses outright, so a test that forgets to stub it fails instead of going online. The real
-// fetch is put back when the file is done.
+// Between tests fetch refuses outright, so a test that forgets to stub it fails instead of going online. So does
+// WebSocket, so that a test that forgets to give the Hub a stand-in socket cannot reach aisstream.io. The real ones
+// are put back when the file is done.
 export function refuseNetwork() {
 	let real
+	let realSocket
 	before(() => {
 		real = globalThis.fetch
+		realSocket = globalThis.WebSocket
 		globalThis.fetch = async (input) => {
 			throw new Error(`the tests do not use the network (asked for ${input})`)
+		}
+		globalThis.WebSocket = class {
+			constructor(url) {
+				throw new Error(`the tests do not use the network (asked to connect to ${url})`)
+			}
 		}
 	})
 	after(() => {
 		globalThis.fetch = real
+		globalThis.WebSocket = realSocket
 	})
 }
+
+// A stand-in for the WebSocket to aisstream.io, which the test drives by hand: open() as the server accepting,
+// receive() for a frame, drop() for the server closing, fail() for a network error. It keeps what was sent. Its
+// listeners are called directly, so anything they throw reaches the test at once.
+export class FakeSocket {
+	sent = []
+	closed = false
+	binaryType = 'blob'
+	#listeners = { open: [], message: [], error: [], close: [] }
+	constructor(url) {
+		this.url = url
+	}
+	addEventListener(type, listener) {
+		this.#listeners[type]?.push(listener)
+	}
+	#emit(type, event) {
+		for (const listener of this.#listeners[type]) listener(event)
+	}
+	send(text) {
+		this.sent.push(text)
+	}
+	close() {
+		this.closed = true
+	}
+	open() {
+		this.#emit('open', { type: 'open' })
+	}
+	receive(data) {
+		this.#emit('message', { type: 'message', data })
+	}
+	drop(code = 1006) {
+		this.#emit('close', { type: 'close', code })
+	}
+	fail() {
+		this.#emit('error', { type: 'error' })
+		this.drop()
+	}
+}
+
+// A socket factory that hands out FakeSockets and keeps them, in order, so that a test can count the connections.
+export function fakeSockets() {
+	const opened = []
+	const openSocket = (url) => {
+		const socket = new FakeSocket(url)
+		opened.push(socket)
+		return socket
+	}
+	return { opened, openSocket, last: () => opened.at(-1) }
+}
+
+// AIS messages as aisstream.io sends them, for a vessel at Leixões. `fields` replaces fields of the message body.
+const meta = (mmsi, name = 'PORTUGS LEIXOES     ') => ({ MMSI: mmsi, MMSI_String: mmsi, ShipName: name, latitude: 41.185, longitude: -8.7, time_utc: '2026-11-30 12:00:00.000000000 +0000 UTC' })
+const envelope = (kind, body, metaData) => ({ MessageType: kind, MetaData: metaData, Message: { [kind]: body } })
+export const ais = {
+	position: (mmsi = 263622000, fields = {}) =>
+		envelope('PositionReport', { MessageID: 1, UserID: mmsi, Valid: true, NavigationalStatus: 5, RateOfTurn: 0, Sog: 0.1, PositionAccuracy: true, Longitude: -8.7, Latitude: 41.185, Cog: 123.4, TrueHeading: 121, Timestamp: 30, ...fields }, meta(mmsi)),
+	classB: (mmsi = 263000111, fields = {}) =>
+		envelope('StandardClassBPositionReport', { MessageID: 18, UserID: mmsi, Valid: true, Sog: 6.2, Longitude: -8.68, Latitude: 41.145, Cog: 270, TrueHeading: 511, ...fields }, meta(mmsi, '')),
+	extendedB: (mmsi = 263000222, fields = {}) =>
+		envelope('ExtendedClassBPositionReport', { MessageID: 19, UserID: mmsi, Valid: true, Sog: 3, Longitude: -8.66, Latitude: 41.14, Cog: 90.5, TrueHeading: 92, Name: 'DOURO AZUL@@@@@@@@@@', Type: 60, Dimension: { A: 20, B: 10, C: 4, D: 4 }, ...fields }, meta(mmsi, '')),
+	statics: (mmsi = 263622000, fields = {}) =>
+		envelope('ShipStaticData', { MessageID: 5, UserID: mmsi, Valid: true, ImoNumber: 9876543, CallSign: 'CSXY@@@', Name: 'PORTUGS LEIXOES@@@@@', Type: 52, Dimension: { A: 120, B: 20, C: 8, D: 10 }, MaximumStaticDraught: 5.2, Destination: 'LEIXOES@@@@@@@@@@@@@', Eta: { Month: 12, Day: 1, Hour: 6, Minute: 0 }, ...fields }, meta(mmsi)),
+	partA: (mmsi = 263000111, name = 'SEA BIRD') => envelope('StaticDataReport', { MessageID: 24, UserID: mmsi, Valid: true, PartNumber: false, ReportA: { Valid: true, Name: name }, ReportB: { Valid: false, ShipType: 0, CallSign: '', Dimension: { A: 0, B: 0, C: 0, D: 0 } } }, meta(mmsi, '')),
+	partB: (mmsi = 263000111, fields = {}) =>
+		envelope('StaticDataReport', { MessageID: 24, UserID: mmsi, Valid: true, PartNumber: true, ReportA: { Valid: false, Name: '' }, ReportB: { Valid: true, ShipType: 37, CallSign: 'CSB1234', Dimension: { A: 8, B: 4, C: 2, D: 2 }, ...fields } }, meta(mmsi, '')),
+}
+
+// The vessel the first two of those messages describe, as the browsers get it (with `seen` left to the test).
+export const leixoes = (seen = 0) => ({ mmsi: '263622000', name: 'PORTUGS LEIXOES', callsign: 'CSXY', type: 52, lat: 41.185, lon: -8.7, sog: 0.1, cog: 123.4, heading: 121, nav: 5, dim: [120, 20, 8, 10], draught: 5.2, dest: 'LEIXOES', imo: 9876543, seen })
 
 // Puts `respond(url, init)` in place of fetch for the rest of test `t` and returns the list of URLs asked for, in
 // order. Whatever fetch was before is put back when the test ends.

@@ -100,6 +100,14 @@
 				line-height: 1.2;
 				letter-spacing: 0.01em;
 			}
+			/* A vessel's name can be twenty letters with no space: it wraps rather than push the buttons off the page. */
+			#hud h2 {
+				min-width: 0;
+				overflow-wrap: anywhere;
+			}
+			#hud header .icon {
+				flex: none;
+			}
 			#hud h1 small {
 				display: block;
 				margin-top: 2px;
@@ -219,12 +227,14 @@
 				color: var(--soft);
 				overflow-wrap: anywhere;
 			}
-			#flights {
+			#flights,
+			#vessels {
 				list-style: none;
 				margin: 0 0 8px;
 				padding: 0;
 			}
-			#flights button {
+			#flights button,
+			#vessels button {
 				width: 100%;
 				display: grid;
 				grid-template-columns: 70px 36px 1fr;
@@ -238,22 +248,30 @@
 				text-align: left;
 				cursor: pointer;
 			}
-			#flights button:hover {
+			/* A vessel's name is longer than a callsign, and its kind longer than a type of aircraft. */
+			#vessels button {
+				grid-template-columns: 1fr 88px 62px;
+			}
+			#flights button:hover,
+			#vessels button:hover {
 				background: rgb(34 48 58 / 0.07);
 			}
-			#flights b {
+			#flights b,
+			#vessels b {
 				font-weight: 600;
 				white-space: nowrap;
 				overflow: hidden;
 				text-overflow: ellipsis;
 			}
-			#flights span {
+			#flights span,
+			#vessels span {
 				color: var(--soft);
 				white-space: nowrap;
 				overflow: hidden;
 				text-overflow: ellipsis;
 			}
 			#flights-empty,
+			#vessels-empty,
 			.note {
 				color: var(--soft);
 			}
@@ -343,7 +361,8 @@
 			#route div:last-child {
 				text-align: right;
 			}
-			#status {
+			#status,
+			#v-status {
 				display: inline-block;
 				padding: 2px 8px;
 				border-radius: 20px;
@@ -467,7 +486,7 @@
 				</header>
 				<div class="body">
 					<p id="intro" data-i18n="intro">A small live model of Francisco Sá Carneiro Airport in Porto. The aircraft, the weather and the daylight are real. Click a plane to see where it is going.</p>
-					<input id="search" data-i18n="search" type="search" placeholder="Flight, callsign or registration" aria-label="Find a flight by callsign or registration" autocomplete="off" spellcheck="false" />
+					<input id="search" data-i18n="search" type="search" placeholder="Flight, registration or vessel" aria-label="Find a flight by callsign or registration, or a vessel by name, MMSI or call sign" autocomplete="off" spellcheck="false" />
 					<dl class="facts">
 						<dt data-i18n="clock">Local time</dt>
 						<dd id="clock">–</dd>
@@ -486,6 +505,13 @@
 						<summary><span data-i18n="aircraft">Aircraft</span> <span id="flights-count" class="count"></span></summary>
 						<ul id="flights"></ul>
 						<p id="flights-empty" hidden>No aircraft in range right now.</p>
+					</details>
+					<!-- Shown once the server sends vessels, and hidden again while it has them off. -->
+					<details id="vessels-section" hidden>
+						<summary><span data-i18n="vesselsTitle">Vessels</span> <span id="vessels-count" class="count"></span></summary>
+						<ul id="vessels"></ul>
+						<p id="vessels-empty" hidden>No vessels in range right now.</p>
+						<p class="note" data-i18n="vesselsNote">The positions are live AIS messages, received by aisstream.io's network of stations. A ship at anchor or at its berth reports only every few minutes.</p>
 					</details>
 					<!-- Shown where the map has trains of either kind. -->
 					<details id="trains-section" hidden>
@@ -511,6 +537,7 @@
 							<ul>
 								<li>Plane positions: <a href="https://adsb.fi" target="_blank" rel="noopener">adsb.fi</a> (for personal, non-commercial use), with <a href="https://adsb.lol" target="_blank" rel="noopener">adsb.lol</a> (ODbL) as a backup. Both are fed by volunteers with radio receivers.</li>
 								<li>Routes and aircraft details: <a href="https://www.adsbdb.com" target="_blank" rel="noopener">adsbdb</a>. The routes come from a community list and can be wrong.</li>
+								<li>Vessel positions: <a href="https://aisstream.io" target="_blank" rel="noopener">aisstream.io</a>, received by its network of AIS stations.</li>
 								<li>Weather and METAR: <a href="https://aviationweather.gov" target="_blank" rel="noopener">aviationweather.gov</a>, from NOAA's Aviation Weather Center.</li>
 								<li>Day and night: the sun's position, worked out in the browser with the low-precision formulas of the Astronomical Almanac.</li>
 							</ul>
@@ -528,6 +555,7 @@
 								<li>Where OpenStreetMap has no height for a building, the height is guessed from its kind and size.</li>
 								<li>The landmarks, the airport buildings and the stations are drawings made for this site. They stand on their real footprints, but their details are approximate.</li>
 								<li>Planes are drawn from a few generic shapes, painted in simplified versions of their airline's colours.</li>
+								<li>Vessels are simple models. Their kind, size, draught and lights follow what they report; their shapes, colours and cargo are guessed, and between reports they move in a straight line.</li>
 								<li>The hills are drawn 1.3 times taller than they are, and the banks of the Douro a little gentler.</li>
 								<li>The logo is a simple drawing after the coat of arms of Porto.</li>
 							</ul>
@@ -578,6 +606,46 @@
 					</dl>
 				</div>
 				<footer><span id="p-fresh"></span><span id="p-source">adsb.fi</span></footer>
+			</section>
+
+			<section id="vessel-page" class="page" hidden>
+				<header>
+					<button id="vessel-back" class="icon" type="button" aria-label="Back to the map" data-i18n="vesselBack">
+						<svg viewBox="0 0 16 16"><path d="M10 3L5 8l5 5" /></svg>
+					</button>
+					<h2 id="v-name"></h2>
+					<button id="vessel-follow" class="icon" type="button" aria-label="Follow this vessel" aria-pressed="false" title="Follow" data-i18n="vesselFollow">
+						<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2" /><path d="M8 1.5v2.3M8 12.2v2.3M1.5 8h2.3M12.2 8h2.3" /></svg>
+					</button>
+				</header>
+				<div class="body">
+					<p><span id="v-status"></span></p>
+					<dl class="facts">
+						<dt data-i18n="vType">Type</dt>
+						<dd id="v-type"></dd>
+						<dt data-i18n="vFlag">Flag</dt>
+						<dd id="v-flag"></dd>
+						<dt data-i18n="vDest">Destination</dt>
+						<dd id="v-dest"></dd>
+						<dt data-i18n="vSog">Speed</dt>
+						<dd id="v-sog"></dd>
+						<dt data-i18n="vCog">Course</dt>
+						<dd id="v-cog"></dd>
+						<dt data-i18n="vHdg">Heading</dt>
+						<dd id="v-hdg"></dd>
+						<dt data-i18n="vSize">Size</dt>
+						<dd id="v-size"></dd>
+						<dt data-i18n="vDraught">Draught</dt>
+						<dd id="v-draught"></dd>
+						<dt data-i18n="vCallsign">Call sign</dt>
+						<dd id="v-callsign"></dd>
+						<dt>MMSI</dt>
+						<dd id="v-mmsi"></dd>
+						<dt>IMO</dt>
+						<dd id="v-imo"></dd>
+					</dl>
+				</div>
+				<footer><span id="v-fresh"></span><span id="v-source">aisstream.io</span></footer>
 			</section>
 		</aside>
 

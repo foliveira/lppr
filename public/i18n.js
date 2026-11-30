@@ -57,6 +57,44 @@ export const WORDS = {
 		feedDown: 'The live aircraft feed is not answering. Retrying.',
 		mapFailed: 'The map could not be loaded. Is the server running?',
 		freight: 'Cargo',
+		// The vessels: their AIS ship types, what they are doing, and the rest of what the vessel's page says.
+		vtFishing: 'Fishing',
+		vtTowing: 'Towing',
+		vtDredging: 'Dredger',
+		vtDiving: 'Diving',
+		vtMilitary: 'Military',
+		vtSailing: 'Sailing',
+		vtPleasure: 'Pleasure craft',
+		vtFast: 'High-speed craft',
+		vtPilot: 'Pilot',
+		vtRescue: 'Search and rescue',
+		vtTug: 'Tug',
+		vtTender: 'Port tender',
+		vtAntiPollution: 'Anti-pollution',
+		vtLaw: 'Law enforcement',
+		vtMedical: 'Medical',
+		vtPassenger: 'Passenger',
+		vtCargo: 'Cargo',
+		vtTanker: 'Tanker',
+		vtOther: 'Other',
+		vessel: 'Vessel',
+		vsUnderWay: 'Under way',
+		vsStopped: 'Stopped',
+		vsAnchor: 'At anchor',
+		vsMoored: 'Moored',
+		vsAground: 'Aground',
+		vsNotUnderCommand: 'Not under command',
+		vsRestricted: 'Restricted in manoeuvre',
+		vsConstrained: 'Constrained by draught',
+		vsFishing: 'Fishing',
+		vsSailing: 'Under sail',
+		knots: '{n} kn',
+		lastHeardMin: 'Last heard {n} min ago',
+		noVessels: 'No vessels in range right now.',
+		vesselsDown: 'The vessel feed is not answering right now.',
+		aisStale: '{source}, not answering',
+		madeira: 'Madeira',
+		azores: 'Azores',
 	},
 	pt: {
 		calm: 'Calmo',
@@ -95,6 +133,43 @@ export const WORDS = {
 		feedDown: 'A fonte dos aviões em tempo real não está a responder. A tentar de novo.',
 		mapFailed: 'Não foi possível carregar o mapa. O servidor está a funcionar?',
 		freight: 'Carga',
+		vtFishing: 'Pesca',
+		vtTowing: 'Reboque',
+		vtDredging: 'Draga',
+		vtDiving: 'Mergulho',
+		vtMilitary: 'Militar',
+		vtSailing: 'Veleiro',
+		vtPleasure: 'Recreio',
+		vtFast: 'Alta velocidade',
+		vtPilot: 'Pilotos',
+		vtRescue: 'Busca e salvamento',
+		vtTug: 'Rebocador',
+		vtTender: 'Apoio portuário',
+		vtAntiPollution: 'Antipoluição',
+		vtLaw: 'Fiscalização',
+		vtMedical: 'Transporte médico',
+		vtPassenger: 'Passageiros',
+		vtCargo: 'Carga',
+		vtTanker: 'Navio-tanque',
+		vtOther: 'Outro',
+		vessel: 'Embarcação',
+		vsUnderWay: 'A navegar',
+		vsStopped: 'Parado',
+		vsAnchor: 'Fundeado',
+		vsMoored: 'Atracado',
+		vsAground: 'Encalhado',
+		vsNotUnderCommand: 'Sem governo',
+		vsRestricted: 'Capacidade de manobra reduzida',
+		vsConstrained: 'Condicionado pelo calado',
+		vsFishing: 'A pescar',
+		vsSailing: 'À vela',
+		knots: '{n} nós',
+		lastHeardMin: 'Último sinal há {n} min',
+		noVessels: 'Nenhuma embarcação ao alcance neste momento.',
+		vesselsDown: 'A fonte das embarcações não está a responder neste momento.',
+		aisStale: '{source}, sem resposta',
+		madeira: 'Madeira',
+		azores: 'Açores',
 	},
 }
 
@@ -113,7 +188,7 @@ export const PAGE = {
 	labels: { 'aria-label': 'Mostrar nomes', title: 'Nomes (L)' },
 	collapse: { 'aria-label': 'Recolher painel' },
 	intro: 'Um pequeno modelo ao vivo do Aeroporto Francisco Sá Carneiro, no Porto. Os aviões, o tempo e a luz do dia são reais. Clique num avião para ver para onde vai.',
-	search: { placeholder: 'Voo, indicativo ou matrícula', 'aria-label': 'Procurar um voo pelo indicativo ou pela matrícula' },
+	search: { placeholder: 'Voo, matrícula ou embarcação', 'aria-label': 'Procurar um voo pelo indicativo ou pela matrícula, ou uma embarcação pelo nome, MMSI ou indicativo' },
 	clock: 'Hora local',
 	runway: 'Pista em uso',
 	wind: 'Vento',
@@ -126,12 +201,15 @@ export const PAGE = {
 	metro: 'Metro',
 	trainsNote: 'Os comboios da CP são estimados a partir dos horários, não seguidos em tempo real. Circulam segundo o padrão habitual de cada linha, por isso um comboio atrasado ou suprimido continua a aparecer à hora.',
 	metroNote: 'Os veículos do Metro do Porto são estimados da mesma forma, a partir do intervalo habitual de cada linha. As etiquetas têm a letra da linha.',
+	vesselsTitle: 'Embarcações',
+	vesselsNote: 'As posições são mensagens AIS ao vivo, recebidas pela rede de estações do aisstream.io. Um navio fundeado ou atracado só envia a posição de poucos em poucos minutos.',
 	acknowledgements: 'Agradecimentos',
 	credits: {
 		html: `<h3>Dados ao vivo</h3>
 <ul>
 <li>Posições dos aviões: ${link('https://adsb.fi', 'adsb.fi')} (para uso pessoal e não comercial), com ${link('https://adsb.lol', 'adsb.lol')} (ODbL) como alternativa. Ambos são alimentados por voluntários com recetores de rádio.</li>
 <li>Rotas e dados dos aviões: ${link('https://www.adsbdb.com', 'adsbdb')}. As rotas vêm de uma lista feita pela comunidade e podem estar erradas.</li>
+<li>Posições das embarcações: ${link('https://aisstream.io', 'aisstream.io')}, recebidas pela sua rede de estações AIS.</li>
 <li>Meteorologia e METAR: ${link('https://aviationweather.gov', 'aviationweather.gov')}, do Aviation Weather Center da NOAA.</li>
 <li>Dia e noite: a posição do sol, calculada no navegador com as fórmulas de baixa precisão do Astronomical Almanac.</li>
 </ul>
@@ -149,6 +227,7 @@ export const PAGE = {
 <li>Quando o OpenStreetMap não tem a altura de um edifício, a altura é estimada a partir do seu tipo e tamanho.</li>
 <li>Os edifícios conhecidos, os do aeroporto e as estações são desenhos feitos para este site. Estão onde estão os edifícios reais, mas os pormenores são aproximados.</li>
 <li>Os aviões são desenhados a partir de algumas formas genéricas, pintados com versões simplificadas das cores da sua companhia.</li>
+<li>As embarcações são modelos simples. O tipo, o tamanho, o calado e as luzes seguem o que elas comunicam; as formas, as cores e a carga são inventadas, e entre duas mensagens AIS andam em linha reta.</li>
 <li>As colinas são desenhadas 1,3 vezes mais altas do que são, e as margens do Douro um pouco mais suaves.</li>
 <li>O logótipo é um desenho simples a partir do brasão do Porto.</li>
 </ul>
@@ -169,6 +248,17 @@ export const PAGE = {
 	pVs: 'Velocidade vertical',
 	pHdg: 'Rumo',
 	pSquawk: 'Squawk',
+	vesselBack: { 'aria-label': 'Voltar ao mapa' },
+	vesselFollow: { 'aria-label': 'Seguir esta embarcação', title: 'Seguir' },
+	vType: 'Tipo',
+	vFlag: 'Bandeira',
+	vDest: 'Destino',
+	vSog: 'Velocidade',
+	vCog: 'Rumo',
+	vHdg: 'Proa',
+	vSize: 'Dimensões',
+	vDraught: 'Calado',
+	vCallsign: 'Indicativo de chamada',
 	welcome: { 'aria-label': 'A carregar o mapa' },
 }
 

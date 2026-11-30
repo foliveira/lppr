@@ -1,6 +1,6 @@
 // Loaded with `node --import` ahead of server.mjs by tests/server.test.mjs. The server would otherwise ask the real
 // upstream services; with this it gets canned answers and never reaches the network. A host without an answer here
-// fails like an unreachable one.
+// fails like an unreachable one, and a WebSocket cannot be opened at all.
 const json = (body) => new Response(JSON.stringify(body), { headers: { 'content-type': 'application/json' } })
 
 const ANSWERS = {
@@ -14,4 +14,11 @@ globalThis.fetch = async (input) => {
 	const respond = ANSWERS[url.host]
 	if (!respond) throw new TypeError(`fetch failed: no canned answer for ${url.host}`)
 	return respond()
+}
+
+// The vessels' WebSocket to aisstream.io refuses too, should a key ever reach the server under test.
+globalThis.WebSocket = class {
+	constructor(url) {
+		throw new TypeError(`the tests do not use the network (asked to connect to ${url})`)
+	}
 }

@@ -1,9 +1,10 @@
-// The two checks on input from outside: cleanSnapshot (snapshots pushed in by the feeder) and flightQuery (the
-// parameters of /api/flight, which end up in an adsbdb URL).
+// The checks on input from outside: cleanSnapshot and cleanVessels (snapshots pushed in by the feeder) and
+// flightQuery (the parameters of /api/flight, which end up in an adsbdb URL).
 import { describe, test } from 'node:test'
 import assert from 'node:assert/strict'
 import { cleanSnapshot, flightQuery, callsign } from '../src/upstream.mjs'
-import { snapshot } from './helpers.mjs'
+import { cleanVessels, foldMessage, listVessels, newTable } from '../src/ais.mjs'
+import { ais, leixoes, snapshot } from './helpers.mjs'
 
 const AIRCRAFT_FIELDS = ['hex', 'flight', 'reg', 'type', 'desc', 'cat', 'lat', 'lon', 'ground', 'alt', 'gs', 'track', 'heading', 'vs', 'squawk', 'seen']
 const plane = (fields = {}) => ({ ...snapshot().ac[0], ...fields })
@@ -104,6 +105,102 @@ describe('cleanSnapshot', () => {
 		assert.equal(cleanSnapshot({ ac: [] }).now, 1_234_567_890_000)
 		assert.equal(cleanSnapshot({ now: '1', ac: [] }).now, 1_234_567_890_000)
 		assert.equal(cleanSnapshot({ now: 5, ac: [] }).now, 5)
+	})
+})
+
+const VESSEL_FIELDS = ['mmsi', 'name', 'callsign', 'type', 'lat', 'lon', 'sog', 'cog', 'heading', 'nav', 'dim', 'draught', 'dest', 'imo', 'seen']
+const vessel = (fields = {}) => ({ ...leixoes(3), ...fields })
+const oneVessel = (fields) => cleanVessels({ now: 1, source: 'feeder', vessels: [vessel(fields)] }).vessels[0]
+
+describe('cleanVessels', () => {
+	test('keeps a well-formed vessel snapshot as it is', () => {
+		const table = newTable()
+		for (const message of [ais.position(), ais.statics(), ais.classB(), ais.partA(), ais.extendedB()]) foldMessage(table, message, 0)
+		const good = { now: 1_900_000_000_000, source: 'aisstream.io', vessels: listVessels(table, 2500) }
+		assert.equal(good.vessels.length, 3)
+		assert.deepEqual(cleanVessels(structuredClone(good)), good)
+		assert.deepEqual(cleanVessels(JSON.parse(JSON.stringify(good))), good)
+		assert.deepEqual(cleanVessels({ ...good, stale: true }), { ...good, stale: true })
+		for (const stale of [1, 'true', false, null]) assert.equal(cleanVessels({ ...good, stale }).stale, undefined)
+	})
+
+	test('refuses anything that is not a vessel snapshot', () => {
+		for (const bad of [null, undefined, 0, '', 'vessels', true, [], [vessel()], {}, { vessels: null }, { vessels: {} }, { vessels: 'abc' }, { vessels: { length: 1, 0: vessel() } }, snapshot()]) {
+			assert.equal(cleanVessels(bad), null, `accepted ${JSON.stringify(bad)}`)
+		}
+	})
+
+	test('refuses more than 500 vessels', () => {
+		const vessels = Array.from({ length: 501 }, (_, i) => vessel({ mmsi: String(263000000 + i) }))
+		assert.equal(cleanVessels({ now: 1, vessels }), null)
+		assert.equal(cleanVessels({ now: 1, vessels: vessels.slice(0, 500) }).vessels.length, 500)
+	})
+
+	test('drops vessels with a bad MMSI or position, or one already given, and keeps the rest', () => {
+		const bad = [
+			null,
+			'263622000',
+			42,
+			[],
+			{ ...vessel(), mmsi: undefined },
+			vessel({ mmsi: '' }),
+			vessel({ mmsi: '26362200' }),
+			vessel({ mmsi: '2636220001' }),
+			vessel({ mmsi: '26362200a' }),
+			vessel({ mmsi: '263622000\n' }),
+			vessel({ mmsi: 263622001 }),
+			vessel({ mmsi: ['263622001'] }),
+			vessel({ lat: undefined }),
+			vessel({ lat: '41.18' }),
+			vessel({ lat: NaN }),
+			vessel({ lon: Infinity }),
+			vessel({ lat: 91, lon: 181 }),
+			vessel({ lat: 38.7, lon: -9.1 }), // Lisbon, far outside the area asked for
+			vessel({ mmsi: '263000111' }), // the same MMSI a second time
+			vessel({ mmsi: '263000333', seen: 900.1 }), // heard too long ago to be on the map
+		]
+		const good = [vessel({ mmsi: '263000111' }), vessel({ mmsi: '263000222', lat: 41.14, lon: -8.66 })]
+		const out = cleanVessels({ now: 1, vessels: [bad[0], good[0], ...bad.slice(1), good[1]] })
+		assert.deepEqual(
+			out.vessels.map((v) => v.mmsi),
+			['263000111', '263000222'],
+		)
+	})
+
+	test('cleans and cuts text, and turns fields of the wrong kind or out of range into empty values', () => {
+		const long = 'X'.repeat(100)
+		const a = oneVessel({ name: ` ${long}`, callsign: 'CS@\u0000XY@@', dest: 'LEIX\u202eOES@@@' })
+		assert.deepEqual([a.name.length, a.callsign, a.dest], [20, 'CS XY', 'LEIXOES'])
+		// Tabs and line breaks are spaces between words, not nothing.
+		assert.equal(oneVessel({ name: 'NAVIO\tDO\r\nPORTO' }).name, 'NAVIO DO PORTO')
+		const b = oneVessel({ name: 1, callsign: null, type: 0, sog: 102.3, cog: 360, heading: 511, nav: 16, dim: [0, 0, 0, 0], draught: 0, dest: ['X'], imo: 0, seen: 'now' })
+		assert.deepEqual(
+			{ name: b.name, callsign: b.callsign, type: b.type, sog: b.sog, cog: b.cog, heading: b.heading, nav: b.nav, dim: b.dim, draught: b.draught, dest: b.dest, imo: b.imo, seen: b.seen },
+			{ name: '', callsign: '', type: null, sog: null, cog: null, heading: null, nav: null, dim: null, draught: null, dest: '', imo: null, seen: 0 },
+		)
+		for (const dim of [[1, 2, 3], [1, 2, 3, 4, 5], [600, 1, 1, 1], [1, 1, 64, 1], [1.5, 1, 1, 1], ['1', 1, 1, 1], { 0: 1, 1: 1, 2: 1, 3: 1, length: 4 }]) assert.equal(oneVessel({ dim }).dim, null, JSON.stringify(dim))
+		for (const [field, value] of [['type', 100], ['type', 52.5], ['nav', -1], ['draught', 26], ['imo', 123456], ['imo', 98765432], ['sog', -1], ['cog', '90']]) {
+			assert.equal(oneVessel({ [field]: value })[field], null, `${field} ${value}`)
+		}
+		assert.equal(oneVessel({ seen: -5 }).seen, 0)
+		assert.equal(oneVessel({ seen: 900 }).seen, 900)
+		const top = cleanVessels({ now: 'soon', source: 42, vessels: [] })
+		assert.equal(top.source, '')
+		assert.equal(typeof top.now, 'number')
+		assert.equal(cleanVessels({ now: 1, source: long, vessels: [] }).source.length, 20)
+	})
+
+	test('leaves out fields it does not know', () => {
+		const sent = JSON.parse(`{
+			"now": 1, "source": "feeder", "off": true, "extra": "<script>", "__proto__": { "polluted": true },
+			"vessels": [{ "mmsi": "263622000", "lat": 41.18, "lon": -8.7, "html": "<img src=x>", "constructor": 1, "__proto__": { "admin": true } }]
+		}`)
+		const out = cleanVessels(sent)
+		assert.deepEqual(Object.keys(out), ['now', 'source', 'vessels'])
+		assert.deepEqual(Object.keys(out.vessels[0]), VESSEL_FIELDS)
+		assert.equal(Object.getPrototypeOf(out.vessels[0]), Object.prototype)
+		assert.equal(out.vessels[0].admin, undefined)
+		assert.equal({}.polluted, undefined)
 	})
 })
 

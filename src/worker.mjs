@@ -6,9 +6,10 @@
 // to every connected browser over a server-sent event stream. So adsb.fi sees one request every two seconds from
 // this site while anyone is watching, and none when nobody is.
 import { DurableObject } from 'cloudflare:workers'
-import { TTL, flightQuery, cleanSnapshot } from './upstream.mjs'
+import { TTL, flightQuery } from './upstream.mjs'
+import { SEND_EVERY } from './ais.mjs'
 import { Hub, sse } from './hub.mjs'
-import { cacheKey, feederAllowed } from './worker-helpers.mjs'
+import { cacheKey, feederAllowed, feederMessage } from './worker-helpers.mjs'
 
 const json = (value, status = 200, cacheControl = 'no-store') =>
 	new Response(JSON.stringify(value), { status, headers: { 'content-type': 'application/json', 'cache-control': cacheControl, 'x-content-type-options': 'nosniff' } })
@@ -20,6 +21,14 @@ export class FeedHub extends DurableObject {
 			// The feeder fetches from adsb.fi only while somebody is watching, so it is told when that starts and stops.
 			onDemand: (wanted) => this.tellFeeders(wanted ? 'start' : 'stop'),
 			feederPresent: () => this.ctx.getWebSockets('feeder').length > 0,
+			// Whether the feeder sends vessels is kept on its connection (see webSocketMessage), which outlasts
+			// hibernation, so a Hub woken by the next visitor still waits for the feeder's vessels instead of connecting
+			// to aisstream.io only to be pushed off it a moment later.
+			feederSendsVessels: () => this.ctx.getWebSockets('feeder').some((ws) => ws.deserializeAttachment()?.vessels),
+			// The key for aisstream.io, a secret (see wrangler.jsonc). Unlike the feeder's, this connection goes out from
+			// here, so it lives only while this object is in memory, which is while someone is watching (and for up to a
+			// minute after the last one leaves, if it is open). It cannot be kept through hibernation.
+			aisKey: env.AISSTREAM_KEY,
 		})
 		// The feeder's keep-alive is answered without waking this object, so an idle feeder connection costs nothing.
 		this.ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'))
@@ -45,15 +54,16 @@ export class FeedHub extends DurableObject {
 		return new Response(null, { status: 101, webSocket: pair[0] })
 	}
 
-	// Each message from the feeder is one snapshot of the aircraft. Anything else is dropped.
+	// Each message from the feeder is a snapshot of the aircraft (with `ac`) or of the vessels (with `vessels`), or
+	// both at once (see feederMessage in worker-helpers.mjs). Anything else is dropped.
 	webSocketMessage(ws, message) {
-		if (typeof message !== 'string' || message.length > 300000) return
-		let snapshot = null
-		try {
-			snapshot = cleanSnapshot(JSON.parse(message))
-		} catch {}
-		if (!snapshot) return
-		this.hub.push(snapshot)
+		const pushed = feederMessage(message)
+		if (!pushed) return
+		if (pushed.aircraft) this.hub.push(pushed.aircraft)
+		if (pushed.vessels) {
+			if (!ws.deserializeAttachment()?.vessels) ws.serializeAttachment({ vessels: true })
+			this.hub.pushVessels(pushed.vessels)
+		}
 		// A feeder still sending with nobody watching missed its 'stop' (this object was restarted, say).
 		if (!this.hub.demand) ws.send('stop')
 	}
@@ -72,6 +82,8 @@ export class FeedHub extends DurableObject {
 			// Two seconds in a cache, so a browser polling this (or anything hammering it) mostly stops at the edge.
 			if (url.pathname === '/api/aircraft') return json(await this.hub.aircraftNow(), 200, `public, max-age=${TTL.aircraft}`)
 			if (url.pathname === '/api/weather') return json(await this.hub.weatherNow(), 200, 'public, max-age=60')
+			// Five seconds for the vessels, which are sent out no more often than that.
+			if (url.pathname === '/api/vessels') return json(this.hub.vesselsNow(), 200, `public, max-age=${SEND_EVERY}`)
 			if (url.pathname === '/api/flight') {
 				const query = flightQuery(url.searchParams)
 				if (!query) return json({ error: 'bad hex or callsign' }, 400)
@@ -113,7 +125,7 @@ export class FeedHub extends DurableObject {
 }
 
 const MAX_STREAMS = 2000
-const MAX_BACKLOG = 30 // unread events, a minute's worth
+const MAX_BACKLOG = 30 // unread events: a minute of planes, or about 45 seconds with the vessels
 
 export default {
 	async fetch(request, env, ctx) {

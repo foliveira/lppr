@@ -34,9 +34,25 @@ The settings are in `wrangler.jsonc`. The site is served at `lppr.live`. For thi
 
 On Cloudflare the planes come from the [feeder](feeder.md), which needs the `FEED_TOKEN` secret.
 
+## The vessels
+
+The boats and ships come from [aisstream.io](https://aisstream.io), which needs a key. The key is free: sign in on aisstream.io with a GitHub account. On your computer, give it to the server when you start it:
+
+```
+AISSTREAM_KEY=... npm start
+```
+
+On Cloudflare, store it as a secret:
+
+```
+npx wrangler secret put AISSTREAM_KEY
+```
+
+The key stays on the server. Without it, and without a feeder that brings vessels, the site runs as before, with no vessels. See [The vessels](vessels.md) and [The live data](api.md#the-vessels).
+
 ## The page's options
 
-Useful keys: `+` and `-` zoom, the arrow keys move the map, `0` goes back to the start view, `L` shows or hides the names, `Esc` closes the plane panel.
+Useful keys: `+` and `-` zoom, the arrow keys move the map, `0` goes back to the start view, `L` shows or hides the names, `Esc` closes the plane's or the vessel's panel.
 
 The map starts without the names of places. The tag button in the panel, or the `L` key, shows the names of places, buildings and stations, and the page remembers the choice. The planes' callsigns and the trains' labels are always shown. So are the airfield's own signs: the runway's numbers, the taxiways' letters, and the numbers of the stands and gates.
 
@@ -48,6 +64,7 @@ The address takes these options:
 | `?cars=off` | Hide the cars |
 | `?trains=off` | Hide CP's trains |
 | `?metro=off` | Hide the Metro's trams |
+| `?vessels=off` | Hide the boats and ships |
 | `?labels=on` | Start with the names showing |
 | `?lang=pt`, `?lang=en` | Show the page in Portuguese or in English, whatever the browser prefers |
 | `?view=41.1405,-8.6094,1.5` | Start somewhere else (latitude, longitude, zoom), here at Ponte Luiz I |

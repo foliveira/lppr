@@ -30,6 +30,7 @@ before(async () => {
 	port = await freePort()
 	const env = { ...process.env, PORT: String(port) }
 	delete env.NODE_TEST_CONTEXT // this is a server, not a test file
+	delete env.AISSTREAM_KEY // the vessels are off, and nothing tries to reach aisstream.io
 	server = spawn(process.execPath, ['--import', OFFLINE, 'server.mjs'], { cwd: ROOT, env, stdio: ['ignore', 'pipe', 'pipe'] })
 	// Should the test runner itself be stopped, the server goes with it.
 	process.once('exit', () => server.kill())
@@ -210,6 +211,16 @@ describe('server.mjs: API', { timeout: 10_000 }, () => {
 		assert.deepEqual(json(flight), { aircraft: { type: 'A320 251N', manufacturer: 'Airbus', reg: 'CS-TVA' }, route: null })
 	})
 
+	test('answers /api/vessels with vessels off when there is no key', async () => {
+		const res = await ask('/api/vessels?x=1')
+		assert.equal(res.status, 200)
+		assert.equal(res.headers['cache-control'], 'no-store')
+		const body = json(res)
+		assert.deepEqual(Object.keys(body), ['now', 'source', 'vessels', 'off'])
+		assert.equal(typeof body.now, 'number')
+		assert.deepEqual({ ...body, now: 0 }, { now: 0, source: '', vessels: [], off: true })
+	})
+
 	test('streams server-sent events', async () => {
 		const { status, headers, text } = await new Promise((resolve, reject) => {
 			const req = request({ host: HOST, port, path: '/api/stream', agent: false }, (res) => {
@@ -233,5 +244,7 @@ describe('server.mjs: API', { timeout: 10_000 }, () => {
 		const event = text.split('\n\n').find((frame) => frame.startsWith('event: aircraft\n'))
 		const data = JSON.parse(event.split('\n')[1].slice('data: '.length))
 		assert.equal(data.ac[0].hex, '4ca123')
+		// With vessels off, the stream says nothing about them.
+		assert.ok(!text.includes('event: vessels'))
 	})
 })
