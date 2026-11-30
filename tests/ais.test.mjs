@@ -337,7 +337,9 @@ describe('the connection', () => {
 		assert.equal(f.down, false)
 		t.mock.timers.tick(MINUTE)
 		f.want(true)
-		t.mock.timers.tick(30_000)
+		t.mock.timers.tick(89_999)
+		assert.equal(f.down, false)
+		t.mock.timers.tick(1)
 		assert.equal(f.down, true)
 	})
 
@@ -557,15 +559,29 @@ describe('the connection', () => {
 		assert.equal(opened.length, 2)
 	})
 
-	test('gives up on a connection that has not opened within 30 seconds', (t) => {
+	test('gives up on a connection that has not opened within 90 seconds', (t) => {
 		mockClock(t)
 		const { feed: f, opened, last } = feed()
 		f.want(true)
-		t.mock.timers.tick(29_999)
+		t.mock.timers.tick(89_999)
 		assert.equal(last().closed, false)
 		t.mock.timers.tick(1)
 		assert.equal(last().closed, true)
+		assert.equal(f.down, true)
 		assert.equal(secondsUntilConnected(t, opened), 5)
+	})
+
+	test('waits for a connection that takes over half a minute to open, as aisstream.io has been seen to', (t) => {
+		mockClock(t)
+		const { feed: f, opened, last } = feed()
+		f.want(true)
+		t.mock.timers.tick(33_000)
+		assert.equal(last().closed, false)
+		last().open()
+		assert.equal(f.connected, true)
+		assert.deepEqual(last().sent.map(JSON.parse), [subscription('test-key')])
+		t.mock.timers.tick(HOUR)
+		assert.equal(opened.length, 1)
 	})
 
 	test('closes a connection that has delivered no vessel for 15 minutes, and counts it as a failure', (t) => {

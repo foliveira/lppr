@@ -562,6 +562,36 @@ describe('Hub vessels', () => {
 		assert.equal(opened.length, 2)
 	})
 
+	test('a visitor who leaves while the connection is still opening does not make the next visitor wait', async (t) => {
+		mockClock(t)
+		const { hub, opened, last } = vesselHub(t)
+		const a = watcher(t, hub)
+		await advance(t, 10_000)
+		a.leave()
+		// aisstream.io can take half a minute to accept a connection: this one opens 33 s after it was made, and is
+		// kept for the minute after the visitor left.
+		await advance(t, 23_000)
+		assert.equal(last().closed, false)
+		last().open()
+		await advance(t, 36_500)
+		assert.equal(hub.ais.connected, true)
+		await advance(t, 500)
+		assert.equal(last().closed, true)
+		// Closing it then was no failure, so the next visitor is connected at once.
+		const b = watcher(t, hub)
+		assert.equal(opened.length, 2)
+
+		// The same when the connection is still opening as the minute ends.
+		await advance(t, 10_000)
+		b.leave()
+		await advance(t, 59_500)
+		assert.equal(last().closed, false)
+		await advance(t, 500)
+		assert.equal(last().closed, true)
+		watcher(t, hub)
+		assert.equal(opened.length, 3)
+	})
+
 	test('the minute after the last watcher leaves never opens a connection: not after a drop, nor for a retry booked before', async (t) => {
 		mockClock(t)
 		const { hub, opened, last } = vesselHub(t)
@@ -599,10 +629,10 @@ describe('Hub vessels', () => {
 		await advance(t, 5000)
 		assert.deepEqual(a.vessels[1], { now: start + 10_000, source: 'aisstream.io', vessels: [], stale: true })
 
-		// A first connection that never opens is stale once it is given up, after 30 s.
+		// A first connection that never opens is stale once it is given up, after 90 s.
 		const other = vesselHub(t)
 		watcher(t, other.hub)
-		await advance(t, 29_500)
+		await advance(t, 89_500)
 		assert.equal(other.hub.vesselsNow().stale, undefined)
 		await advance(t, 500)
 		assert.equal(other.last().closed, true)

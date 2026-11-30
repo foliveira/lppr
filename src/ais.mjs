@@ -251,11 +251,16 @@ export function cleanVessels(data) {
 // randomness so that clients cut off together do not all come back at once.
 const FIRST_RETRY = 5000
 const LAST_RETRY = 600_000
-// A connection that has not opened by then is given up and counts as failed.
-const OPEN_WITHIN = 30_000
-// A connection has worked once it has delivered vessels and stayed open this long; only then do the waits start
-// again from 5 seconds. One closed on purpose sooner counts as a failure. So neither a server that sends one message
-// and hangs up, nor a Hub that opens and closes the connection in quick turns, can make it connect more often.
+// A connection that has not opened by then is given up and counts as failed. aisstream.io holds the WebSocket
+// handshake for a long time before it accepts: 20 to 33 seconds has been measured, with the network part done in a
+// fraction of a second. So the limit leaves room for three times that.
+const OPEN_WITHIN = 90_000
+// A connection has worked once it has delivered vessels and stayed open this long, counted from when it opened; only
+// then do the waits start again from 5 seconds. One closed on purpose sooner than this after it was made counts as a
+// failure. That is counted from when it was made, handshake and all, because what aisstream.io feels is how often
+// connections are started. It also means that closing one a minute after the last watcher left is never a failure,
+// however long it took to open. So neither a server that sends one message and hangs up, nor a Hub that opens and
+// closes the connection in quick turns, can make it connect more often.
 const WORKS_AFTER = 60_000
 // An open connection that has delivered no vessel for as long as positions are kept is closed, and counts as failed.
 // By then every vessel it brought has left the map anyway, and a connection that has quietly died looks the same.

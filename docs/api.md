@@ -34,7 +34,7 @@ Boats and ships send their position, name and size by radio, in messages called 
 
 When the last visitor leaves, an open connection is kept for one more minute, so reloading the page does not open a new one. That minute never opens a connection.
 
-If the connection fails, the server waits about 5 seconds before it tries again, and twice as long after each failure in a row, up to 10 minutes. The waits start again from 5 seconds only after a connection has brought vessels and stayed open for a minute. A connection that brings no vessel for 15 minutes is closed and counts as a failure, so where nothing is heard the server connects every 15 minutes at first, slowing to about every 25. If aisstream.io refuses the key, the server waits about 10 minutes before it tries again.
+If the connection fails, the server waits about 5 seconds before it tries again, and twice as long after each failure in a row, up to 10 minutes. A connection that has not opened after 90 seconds counts as failed. The waits start again from 5 seconds only after a connection has brought vessels and stayed open for a minute. A connection that brings no vessel for 15 minutes is closed and counts as a failure, so where nothing is heard the server connects every 15 minutes at first, slowing to about every 25. If aisstream.io refuses the key, the server waits about 10 minutes before it tries again.
 
 aisstream.io needs a key. It is free: sign in on [aisstream.io](https://aisstream.io) with a GitHub account. The server reads it from `AISSTREAM_KEY`. On Cloudflare it is a secret: `npx wrangler secret put AISSTREAM_KEY`. The key stays on the server. Browsers never see it.
 
@@ -61,5 +61,6 @@ A vessel not heard for 15 minutes is taken off the list. Events go out at most e
 
 - Plane positions come from volunteers with radio receivers. A plane on the ground can go quiet for half a minute.
 - Routes come from a public list made by volunteers. Sometimes it is wrong. If a route does not include Porto, the page hides it.
-- A moored ship sends its position only every 3 minutes, and its name and size every 6. So when the server connects, the list of vessels fills over the first few minutes. A vessel can show for a while without its name or size.
+- aisstream.io can take half a minute to accept a connection. So the first visitor after a quiet spell waits that long before any ship appears.
+- A moored ship sends its position only every 3 minutes, and its name and size every 6. So once the server is connected, the list of vessels fills over the next few minutes. A vessel can show for a while without its name or size.
 - Vessel coverage near Porto depends on whether aisstream.io's network of AIS stations has a receiver in range. That has not been checked yet. If none is listening, no vessels show, even with a key.
