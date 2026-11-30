@@ -9,6 +9,16 @@
 		</style>
 	</head>
 	<body>
-		<p><img src="/logo.svg" alt="" width="72" height="72" /><br />Nothing lands here.<br /><a href="/">Back to the airport</a></p>
+		<p><img src="/logo.svg" alt="" width="72" height="72" /><br /><span id="lost">Nothing lands here.</span><br /><a id="home" href="/">Back to the airport</a></p>
+		<script>
+			// In Portuguese when the browser lists Portuguese before English, as the map's page (i18n.js).
+			const first = (navigator.languages || [navigator.language]).find((l) => /^(pt|en)\b/i.test(l))
+			if (first && /^pt/i.test(first)) {
+				document.documentElement.lang = 'pt-PT'
+				document.title = 'Não encontrado · Live LPPR'
+				document.getElementById('lost').textContent = 'Aqui não aterra nada.'
+				document.getElementById('home').textContent = 'Voltar ao aeroporto'
+			}
+		</script>
 	</body>
 </html>

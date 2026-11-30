@@ -297,17 +297,19 @@ export function along(line, x, y) {
 
 // The kinds of train: how they look (app.js draws them from this), how long and how fast they are, and how long
 // they wait at a stop. Lengths in metres, speeds in km/h. `wide` is the body's width where it is not a train's 2.9 m.
+// `letter` is the kind's mark on the trains' labels. A Metro train carries its line's letter instead. The names are
+// the operators' own, the same in English and Portuguese, but for freight, which app.js names itself.
 export const KINDS = {
 	// CP's suburban units (series 3400): four cars, yellow at the ends, often two units coupled at the busy hours.
-	urbano: { name: 'Urbano', cars: 4, car: 25, coupled: true, kmh: 80, dwell: 40, body: '#eef0ef', band: '#2d3a42', stripe: '#e5b92e', tall: 4.1 },
+	urbano: { name: 'Urbano', letter: 'U', cars: 4, car: 25, coupled: true, kmh: 80, dwell: 40, body: '#eef0ef', band: '#2d3a42', stripe: '#e5b92e', tall: 4.1 },
 	// Alfa Pendular: six tilting cars, silver with a dark band of windows.
-	alfa: { name: 'Alfa Pendular', cars: 6, car: 26, kmh: 90, dwell: 120, body: '#dfe2e4', band: '#33383d', stripe: '#c8452f', tall: 4 },
+	alfa: { name: 'Alfa Pendular', letter: 'A', cars: 6, car: 26, kmh: 90, dwell: 120, body: '#dfe2e4', band: '#33383d', stripe: '#c8452f', tall: 4 },
 	// Intercidades: an electric locomotive and stainless steel coaches.
-	ic: { name: 'Intercidades', cars: 5, car: 26.4, loco: { len: 19, body: '#c8452f' }, kmh: 90, dwell: 120, body: '#c9cdd0', band: '#4a5258', stripe: '#c8452f', tall: 4 },
+	ic: { name: 'Intercidades', letter: 'I', cars: 5, car: 26.4, loco: { len: 19, body: '#c8452f' }, kmh: 90, dwell: 120, body: '#c9cdd0', band: '#4a5258', stripe: '#c8452f', tall: 4 },
 	// Regional and InterRegional trains to the Minho and the Douro.
-	regional: { name: 'Regional', cars: 3, car: 26, kmh: 80, dwell: 60, body: '#ebe7dc', band: '#3a3f44', stripe: '#e07a2c', tall: 4 },
+	regional: { name: 'Regional', letter: 'R', cars: 3, car: 26, kmh: 80, dwell: 60, body: '#ebe7dc', band: '#3a3f44', stripe: '#e07a2c', tall: 4 },
 	// Freight, to and from the port of Leixões: a locomotive and container wagons.
-	freight: { name: 'Freight', cars: 14, car: 19.6, loco: { len: 21, body: '#4c6e8c' }, kmh: 50, dwell: 0, body: '#6d6a66', band: null, stripe: null, tall: 3.9, wagons: true },
+	freight: { name: 'Freight', letter: 'C', cars: 14, car: 19.6, loco: { len: 21, body: '#4c6e8c' }, kmh: 50, dwell: 0, body: '#6d6a66', band: null, stripe: null, tall: 3.9, wagons: true },
 	// Metro do Porto's trams (Eurotram and its successors): 35 m in three parts, pale grey with yellow ends, two
 	// coupled at the busy hours.
 	metro: { name: 'Metro', cars: 3, car: 11, coupled: true, kmh: 50, dwell: 25, body: '#e9e9e4', band: '#2b3238', stripe: '#f2c230', tall: 3.5, wide: 2.65 },
@@ -336,7 +338,7 @@ export const YARDS = {
 // airport.json; `stop` the stations it stops at (all those on `via` if not given, and with 'all' every station the
 // way passes). `every` gives the minutes between trains each way at four times of the working day: the peaks
 // (07–10 and 17–20), the rest of the day, the evening (after 21) and weekends. `first` and `last` are the hours of
-// the first and last train. `name` is what its trains are called, and `colour` the colour of their label.
+// the first and last train. A Metro line's `id` is its letter, and `colour` the colour of its trains' label.
 export const LINES = [
 	// The trains to Aveiro turn round at Campanhã on their way from São Bento, which a way here cannot do, so they
 	// are shown from Campanhã on.
@@ -350,12 +352,12 @@ export const LINES = [
 	{ id: 'minho', kind: 'regional', to: ['São Bento', 'Viana do Castelo'], via: ['Porto - São Bento', 'Porto - Campanhã', 'ermesinde'], every: [120, 120, 180, 120], first: 6.2, last: 21 },
 	{ id: 'douro', kind: 'regional', to: ['São Bento', 'Régua'], via: ['Porto - São Bento', 'Porto - Campanhã', 'ermesinde'], every: [120, 120, 240, 120], first: 7.2, last: 20 },
 	{ id: 'freight', kind: 'freight', to: ['Leixões', 'Contumil'], via: ['Leixões', 'Leça do Balio', 'São Gemil', 'leixoes'], stop: ['Leixões'], every: [120, 90, 60, 120], first: 0, last: 24 },
-	{ id: 'A', net: 'metro', kind: 'metro', name: 'Metro A', colour: '#1c8fd0', to: ['Estádio do Dragão', 'Senhor de Matosinhos'], via: ['Estádio do Dragão', 'Trindade', 'Senhora da Hora', 'Senhor de Matosinhos'], stop: 'all', every: [10, 12, 20, 15], first: 6, last: 1 },
-	{ id: 'B', net: 'metro', kind: 'metro', name: 'Metro B', colour: '#d6352b', to: ['Estádio do Dragão', 'Póvoa de Varzim'], via: ['Estádio do Dragão', 'Trindade', 'Senhora da Hora', 'Fonte do Cuco', 'Pedras Rubras', 'povoa'], stop: 'all', every: [20, 30, 30, 30], first: 6, last: 1 },
-	{ id: 'C', net: 'metro', kind: 'metro', name: 'Metro C', colour: '#5a9e3a', to: ['Campanhã', 'ISMAI'], via: ['Campanhã', 'Trindade', 'Senhora da Hora', 'Fonte do Cuco', 'Fórum Maia', 'ISMAI'], stop: 'all', every: [15, 15, 30, 30], first: 6, last: 1 },
-	{ id: 'D', net: 'metro', kind: 'metro', name: 'Metro D', colour: '#c29400', to: ['Hospital São João', "Vila d'Este"], via: ['Hospital São João', 'Trindade', 'São Bento', 'General Torres', 'gaia'], stop: 'all', every: [6, 8, 15, 10], first: 6, last: 1 },
-	{ id: 'E', net: 'metro', kind: 'metro', name: 'Metro E', colour: '#7d4a9c', to: ['Trindade', 'Aeroporto'], via: ['Trindade', 'Senhora da Hora', 'Fonte do Cuco', 'Verdes', 'Aeroporto'], stop: 'all', every: [20, 30, 30, 30], first: 6, last: 0.7 },
-	{ id: 'F', net: 'metro', kind: 'metro', name: 'Metro F', colour: '#e07a1f', to: ['Fânzeres', 'Senhora da Hora'], via: ['fanzeres', 'Estádio do Dragão', 'Trindade', 'Senhora da Hora'], stop: 'all', every: [15, 15, 30, 30], first: 6, last: 1 },
+	{ id: 'A', net: 'metro', kind: 'metro', colour: '#1c8fd0', to: ['Estádio do Dragão', 'Senhor de Matosinhos'], via: ['Estádio do Dragão', 'Trindade', 'Senhora da Hora', 'Senhor de Matosinhos'], stop: 'all', every: [10, 12, 20, 15], first: 6, last: 1 },
+	{ id: 'B', net: 'metro', kind: 'metro', colour: '#d6352b', to: ['Estádio do Dragão', 'Póvoa de Varzim'], via: ['Estádio do Dragão', 'Trindade', 'Senhora da Hora', 'Fonte do Cuco', 'Pedras Rubras', 'povoa'], stop: 'all', every: [20, 30, 30, 30], first: 6, last: 1 },
+	{ id: 'C', net: 'metro', kind: 'metro', colour: '#5a9e3a', to: ['Campanhã', 'ISMAI'], via: ['Campanhã', 'Trindade', 'Senhora da Hora', 'Fonte do Cuco', 'Fórum Maia', 'ISMAI'], stop: 'all', every: [15, 15, 30, 30], first: 6, last: 1 },
+	{ id: 'D', net: 'metro', kind: 'metro', colour: '#c29400', to: ['Hospital São João', "Vila d'Este"], via: ['Hospital São João', 'Trindade', 'São Bento', 'General Torres', 'gaia'], stop: 'all', every: [6, 8, 15, 10], first: 6, last: 1 },
+	{ id: 'E', net: 'metro', kind: 'metro', colour: '#7d4a9c', to: ['Trindade', 'Aeroporto'], via: ['Trindade', 'Senhora da Hora', 'Fonte do Cuco', 'Verdes', 'Aeroporto'], stop: 'all', every: [20, 30, 30, 30], first: 6, last: 0.7 },
+	{ id: 'F', net: 'metro', kind: 'metro', colour: '#e07a1f', to: ['Fânzeres', 'Senhora da Hora'], via: ['fanzeres', 'Estádio do Dragão', 'Trindade', 'Senhora da Hora'], stop: 'all', every: [15, 15, 30, 30], first: 6, last: 1 },
 ]
 
 const lisbon = new Intl.DateTimeFormat('en-GB', { timeZone: 'Europe/Lisbon', year: 'numeric', month: '2-digit', day: '2-digit', weekday: 'short', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23' })
@@ -613,8 +615,9 @@ export function trainsAt(plan, ms) {
 	return out
 }
 
-// The label a train is shown with: what kind of train it is and where it is going.
-export const trainName = (train) => (train.line.kind === 'freight' ? 'Freight train' : `${train.line.name || train.kind.name} → ${train.to}`)
+// The label a train is shown with: the letter of its kind, or of its line on the Metro, and where it is going. A
+// freight train has only its letter: where it is bound means nothing to anyone looking.
+export const trainLabel = (train) => ({ letter: train.line.net === 'metro' ? train.line.id : train.kind.letter, text: train.line.kind === 'freight' ? '' : train.to })
 
 // Where each car of a train is: for each, its front and back on the map, its length and its place in the train
 // (`n`, from 0 at the head), from the head backwards.

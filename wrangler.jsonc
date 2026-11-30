@@ -25,6 +25,6 @@
 	},
 	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["FeedHub"] }],
 	// The open aircraft feeds do not serve Cloudflare Workers well, so the aircraft are pushed in by the feeder (see
-	// the README). It is let in by a secret, which is not kept in this file: npx wrangler secret put FEED_TOKEN
+	// docs/feeder.md). It is let in by a secret, which is not kept in this file: npx wrangler secret put FEED_TOKEN
 	"observability": { "enabled": true }
 }

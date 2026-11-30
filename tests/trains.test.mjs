@@ -2,7 +2,7 @@
 // drawn by hand, and the lines and their timetables against the map as it is shipped.
 import { describe, test, before } from 'node:test'
 import assert from 'node:assert/strict'
-import { buildRail, findPath, lineOf, pointAt, inTunnel, runTime, runDistance, headway, departures, planTrains, trainsAt, carsOf, trainName, trainLength, LINES, KINDS, GATES, YARDS } from '../public/trains.js'
+import { buildRail, findPath, lineOf, pointAt, inTunnel, runTime, runDistance, headway, departures, planTrains, trainsAt, carsOf, trainLabel, trainLength, LINES, KINDS, GATES, YARDS } from '../public/trains.js'
 import { shippedMap, warnings } from './drawings.mjs'
 
 // November and December: Porto, which keeps Lisbon's time, is on UTC. 1 December 2026 is a Tuesday.
@@ -151,7 +151,6 @@ describe('timetables', () => {
 			assert.equal(l.net, 'metro')
 			assert.equal(l.kind, 'metro')
 			assert.equal(l.stop, 'all')
-			assert.equal(l.name, `Metro ${l.id}`)
 			assert.match(l.colour, /^#[0-9a-f]{6}$/)
 		}
 		assert.equal(new Set(metro.map((l) => l.colour)).size, 6)
@@ -381,18 +380,26 @@ describe('the shipped map', () => {
 		for (const t of now) assert.ok(later.get(t.id) > t.s, `${t.id} did not move in 16 ms`)
 	})
 
-	test('the labels say what the train is and where it goes', () => {
+	test('the labels give the letter of the kind of train, or of the Metro line, and where it goes', () => {
 		const list = trainsAt(plan, at('2026-12-01T08:20:00Z'))
 		for (const t of list) {
-			const name = trainName(t)
-			if (t.line.kind === 'freight') assert.equal(name, 'Freight train')
+			const label = trainLabel(t)
 			// The Metro's trains are known by their line, the railway's by the kind of train.
-			else if (t.line.net === 'metro') assert.equal(name, `Metro ${t.line.id} → ${t.to}`)
-			else assert.equal(name, `${t.kind.name} → ${t.to}`)
+			assert.equal(label.letter, t.line.net === 'metro' ? t.line.id : t.kind.letter)
+			assert.equal(label.text, t.line.kind === 'freight' ? '' : t.to)
 			assert.ok(t.line.to.includes(t.to))
 		}
-		const names = new Set(list.map(trainName))
-		assert.ok(names.has('Metro A → Senhor de Matosinhos'))
-		assert.ok([...names].some((n) => /^Urbano → (Braga|Guimarães|Marco de Canaveses|Aveiro|São Bento|Campanhã|Leça do Balio)$/.test(n)), [...names].join(', '))
+		const labels = new Set(list.map((t) => `${trainLabel(t).letter} ${trainLabel(t).text}`))
+		assert.ok(labels.has('A Senhor de Matosinhos'))
+		assert.ok([...labels].some((n) => /^U (Braga|Guimarães|Marco de Canaveses|Aveiro|São Bento|Campanhã|Leça do Balio)$/.test(n)), [...labels].join(', '))
+	})
+
+	test('every kind of train on the railway has a letter of its own, and every Metro line its own', () => {
+		const letters = Object.entries(KINDS).filter(([id]) => id !== 'metro').map(([, k]) => k.letter)
+		for (const l of letters) assert.match(l, /^[A-Z]$/)
+		assert.equal(new Set(letters).size, letters.length)
+		const lines = LINES.filter((l) => l.net === 'metro').map((l) => l.id)
+		for (const l of lines) assert.match(l, /^[A-Z]$/)
+		assert.equal(new Set(lines).size, lines.length)
 	})
 })

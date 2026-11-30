@@ -33,7 +33,7 @@ export class FeedHub extends DurableObject {
 		}
 	}
 
-	// The feeder's connection (see The feeder in the README). It is the feeder that connects out to here, never the
+	// The feeder's connection (see docs/feeder.md). It is the feeder that connects out to here, never the
 	// other way round, and the Worker has already checked its token. The socket is accepted for hibernation: while nobody
 	// is watching, this object can leave memory and the connection stays open.
 	ingest(request) {
