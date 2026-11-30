@@ -2,7 +2,7 @@
 
 # Live LPPR
 
-A small live model of Porto and its airport, Francisco Sá Carneiro (LPPR). You see real planes land, taxi, park and take off on a drawn map that reaches from the airport down to the Douro. The weather and the time of day are real too.
+A small live model of Porto and its airport, Francisco Sá Carneiro (LPPR). You see real planes land, taxi, park and take off on a drawn map that reaches from the airport down to the Douro. The weather and the time of day are real too. It runs at [lppr.live](https://lppr.live).
 
 It is a sister of [Live LPPT](https://lppt.live), the same model for Lisbon. The idea comes from [TinySFO](https://tinysfo.com).
 
@@ -32,7 +32,7 @@ Then open http://localhost:8020. Run the tests with `npm test`.
 
 ## Docs
 
-- [Running it](docs/running.md): on your computer, the tests, Cloudflare, keys and address options
+- [Running it](docs/running.md): on your computer, the tests, deploying to Cloudflare at lppr.live, keys and address options
 - [How the code is laid out](docs/architecture.md)
 - [The live data](docs/api.md): the server's API, the data services and the airport's vehicles
 - [The feeder](docs/feeder.md): how the planes reach the site on Cloudflare
