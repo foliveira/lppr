@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Live LPPR">
+	<!-- A simplified drawing after Porto's coat of arms: a castle with two towers above the sea, on a blue shield. -->
+	<defs>
+		<clipPath id="shield">
+			<path d="M8 5h48v30c0 14-10.500 22.500-24 26.500C18.500 57.500 8 49 8 35z" />
+		</clipPath>
+	</defs>
+	<path d="M8 5h48v30c0 14-10.500 22.500-24 26.500C18.500 57.500 8 49 8 35z" fill="#2a5ea8" />
+	<g clip-path="url(#shield)">
+		<!-- The sea: green and white bands. -->
+		<path d="M0 44q4-3 8 0t8 0 8 0 8 0 8 0 8 0 8 0 8 0v25H0z" fill="#2f8f5b" />
+		<path d="M0 48.500q4-3 8 0t8 0 8 0 8 0 8 0 8 0 8 0 8 0v4q-4 3-8 0t-8 0-8 0-8 0-8 0-8 0-8 0-8 0z" fill="#f7f7f2" />
+		<path d="M0 57.500q4-3 8 0t8 0 8 0 8 0 8 0 8 0 8 0 8 0v4q-4 3-8 0t-8 0-8 0-8 0-8 0-8 0-8 0-8 0z" fill="#f7f7f2" />
+	</g>
+	<!-- The castle: the wall with its gate, and a tower with battlements at each side. -->
+	<g fill="#f2c230" stroke="#1c2329" stroke-width="1.300" stroke-linejoin="round">
+		<path d="M21 43V27h3v-2h3v2h3v-2h4v2h3v-2h3v2h3v16z" />
+		<path d="M12.500 43V17.500h-1.500V12h3v2.500h2.500V12h3v2.500H22V12h3v5.500h-1.500V43z" />
+		<path d="M40.500 43V17.500H39V12h3v2.500h2.500V12h3v2.500H50V12h3v5.500h-1.500V43z" />
+	</g>
+	<path d="M28.500 43v-7a3.500 3.500 0 0 1 7 0v7z" fill="#1c2329" />
+	<path d="M16.500 22.500h3.500v5h-3.500zM44 22.500h3.500v5H44zM16.500 32h3.500v5h-3.500zM44 32h3.500v5H44z" fill="#1c2329" />
+	<path d="M8 5h48v30c0 14-10.500 22.500-24 26.500C18.500 57.500 8 49 8 35z" fill="none" stroke="#22303a" stroke-width="2.200" stroke-linejoin="round" />
+</svg>

@@ -1,0 +1,26 @@
+{
+  "name": "live-lppr",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Live LPPR: a small live model of Porto and Francisco Sá Carneiro Airport",
+  "scripts": {
+    "start": "node server.mjs",
+    "map": "node scripts/fetch-osm.mjs && node scripts/fetch-dem.mjs && node scripts/build-map.mjs",
+    "dev:worker": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "test": "node --test tests/*.test.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  },
+  "license": "EUPL-1.2",
+  "homepage": "https://lppr.live",
+  "repository": {
+    "type": "git",
+    "url": "git+ssh://git@github.com/foliveira/lppr.git"
+  },
+  "devDependencies": {
+    "wrangler": "^4"
+  }
+}

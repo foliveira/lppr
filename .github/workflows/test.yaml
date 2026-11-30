@@ -1,0 +1,24 @@
+# Syntax check and tests. The tests use only Node's built-in test runner and never reach the network, so nothing
+# is installed.
+name: test
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Check syntax
+        run: git ls-files -z '*.mjs' | xargs -0 -n 1 node --check
+      - name: Test
+        run: npm test

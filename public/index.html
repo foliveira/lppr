@@ -1,0 +1,507 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+		<title>Live LPPR</title>
+		<meta name="description" content="A small live model of Porto's Francisco Sá Carneiro Airport: real flights land on runway 17/35, taxi to their stands and take off again." />
+		<link rel="canonical" href="https://lppr.live/" />
+		<meta property="og:type" content="website" />
+		<meta property="og:url" content="https://lppr.live/" />
+		<meta property="og:title" content="Live LPPR" />
+		<meta property="og:description" content="A small live model of Porto's Francisco Sá Carneiro Airport: real flights land on runway 17/35, taxi to their stands and take off again." />
+		<meta property="og:image" content="https://lppr.live/og.png" />
+		<meta property="og:image:width" content="1200" />
+		<meta property="og:image:height" content="630" />
+		<meta name="twitter:card" content="summary_large_image" />
+		<link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+		<link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+		<link rel="preload" href="/logo.svg" as="image" fetchpriority="high" />
+		<link rel="modulepreload" href="/app.js" />
+		<link rel="preload" href="/data/airport.json" as="fetch" crossorigin />
+		<style>
+			:root {
+				--ink: #22303a;
+				--soft: #66747f;
+				--line: rgb(34 48 58 / 0.1);
+				--accent: #c8452f;
+			}
+			html,
+			body {
+				margin: 0;
+				height: 100%;
+				overflow: hidden;
+				background: #cfe1e3;
+				font: 13px/1.45 system-ui, -apple-system, 'Segoe UI', sans-serif;
+				color: var(--ink);
+			}
+			canvas {
+				position: fixed;
+				inset: 0;
+				width: 100%;
+				height: 100%;
+			}
+			/* Sized and placed by app.js, beyond the screen's edges, and moved with transforms while the camera moves. */
+			#base,
+			#over {
+				pointer-events: none;
+				will-change: transform;
+			}
+			#cars {
+				pointer-events: none;
+			}
+			#night {
+				position: fixed;
+				inset: 0;
+				pointer-events: none;
+				mix-blend-mode: multiply;
+				background: rgb(20 30 66);
+				opacity: 0;
+			}
+			#live {
+				cursor: grab;
+				touch-action: none;
+			}
+			#live.clickable {
+				cursor: pointer;
+			}
+			#live.dragging {
+				cursor: grabbing;
+			}
+
+			#hud {
+				position: fixed;
+				top: max(12px, env(safe-area-inset-top));
+				left: max(12px, env(safe-area-inset-left));
+				width: 290px;
+				max-width: calc(100vw - 24px);
+				max-height: calc(100dvh - 24px);
+				display: flex;
+				flex-direction: column;
+				background: rgb(255 255 255 / 0.96);
+				border-radius: 10px;
+				box-shadow: 0 0 0 1px var(--line), 0 4px 18px rgb(34 48 58 / 0.14);
+				overflow: hidden;
+			}
+			#hud header {
+				display: flex;
+				align-items: center;
+				gap: 6px;
+				padding: 10px 12px 8px;
+			}
+			#hud h1,
+			#hud h2 {
+				margin: 0;
+				flex: 1;
+				font-size: 16px;
+				line-height: 1.2;
+				letter-spacing: 0.01em;
+			}
+			#hud h1 small {
+				display: block;
+				margin-top: 2px;
+				font-size: 11px;
+				font-weight: 400;
+				color: var(--soft);
+			}
+			button {
+				font: inherit;
+				color: inherit;
+			}
+			.icon {
+				width: 28px;
+				height: 28px;
+				display: grid;
+				place-items: center;
+				border: 0;
+				border-radius: 7px;
+				background: none;
+				cursor: pointer;
+			}
+			.icon:hover {
+				background: rgb(34 48 58 / 0.07);
+			}
+			.icon[aria-pressed='true'] {
+				background: var(--ink);
+				color: #fff;
+			}
+			.icon svg {
+				width: 16px;
+				height: 16px;
+				fill: none;
+				stroke: currentColor;
+				stroke-width: 1.8;
+				stroke-linecap: round;
+				stroke-linejoin: round;
+			}
+			.page {
+				display: flex;
+				flex-direction: column;
+				min-height: 0;
+			}
+			.page[hidden] {
+				display: none;
+			}
+			.body {
+				overflow-y: auto;
+				padding: 0 12px 12px;
+			}
+			#hud.collapsed .body,
+			#hud.collapsed footer {
+				display: none;
+			}
+			#hud p {
+				margin: 0 0 10px;
+			}
+			#intro {
+				color: var(--soft);
+			}
+			#search {
+				width: 100%;
+				box-sizing: border-box;
+				margin-bottom: 10px;
+				padding: 6px 9px;
+				border: 1px solid var(--line);
+				border-radius: 7px;
+				font: inherit;
+				text-transform: uppercase;
+			}
+			#search::placeholder {
+				text-transform: none;
+			}
+			.facts {
+				display: grid;
+				grid-template-columns: auto 1fr;
+				gap: 3px 12px;
+				margin: 0 0 10px;
+			}
+			.facts dt {
+				color: var(--soft);
+			}
+			.facts dd {
+				margin: 0;
+				text-align: right;
+				font-variant-numeric: tabular-nums;
+			}
+			details {
+				border-top: 1px solid var(--line);
+			}
+			summary {
+				padding: 8px 0;
+				cursor: pointer;
+				font-weight: 600;
+				list-style: none;
+				display: flex;
+				justify-content: space-between;
+			}
+			summary::-webkit-details-marker {
+				display: none;
+			}
+			summary::after {
+				content: '+';
+				color: var(--soft);
+				font-weight: 400;
+			}
+			details[open] > summary::after {
+				content: '−';
+			}
+			summary span {
+				margin-left: auto;
+				margin-right: 8px;
+				font-weight: 400;
+				color: var(--soft);
+			}
+			#metar {
+				font: 11px/1.5 ui-monospace, SFMono-Regular, Menlo, monospace;
+				color: var(--soft);
+				overflow-wrap: anywhere;
+			}
+			#flights {
+				list-style: none;
+				margin: 0 0 8px;
+				padding: 0;
+			}
+			#flights button {
+				width: 100%;
+				display: grid;
+				grid-template-columns: 70px 36px 1fr;
+				gap: 6px;
+				padding: 4px 6px;
+				margin: 0 -6px;
+				width: calc(100% + 12px);
+				border: 0;
+				border-radius: 6px;
+				background: none;
+				text-align: left;
+				cursor: pointer;
+			}
+			#flights button:hover {
+				background: rgb(34 48 58 / 0.07);
+			}
+			#flights b {
+				font-weight: 600;
+				white-space: nowrap;
+				overflow: hidden;
+				text-overflow: ellipsis;
+			}
+			#flights span {
+				color: var(--soft);
+				white-space: nowrap;
+				overflow: hidden;
+				text-overflow: ellipsis;
+			}
+			#flights-empty,
+			#trains-note {
+				color: var(--soft);
+			}
+			#trains-note {
+				font-size: 12px;
+			}
+			#credits {
+				color: var(--soft);
+				font-size: 12px;
+			}
+			a {
+				color: inherit;
+			}
+			#route {
+				display: grid;
+				grid-template-columns: 1fr auto 1fr;
+				align-items: start;
+				gap: 8px;
+				margin-bottom: 10px;
+			}
+			#route[hidden] {
+				display: none;
+			}
+			#route b {
+				display: block;
+				font-size: 22px;
+				line-height: 1.1;
+			}
+			#route small {
+				color: var(--soft);
+			}
+			#route > span {
+				padding-top: 3px;
+				color: var(--soft);
+				font-size: 16px;
+			}
+			#route div:last-child {
+				text-align: right;
+			}
+			#status {
+				display: inline-block;
+				padding: 2px 8px;
+				border-radius: 20px;
+				background: #eef3ee;
+				color: #2d5b3c;
+				font-weight: 600;
+			}
+			#airline {
+				color: var(--soft);
+				margin-bottom: 8px;
+			}
+			footer {
+				padding: 7px 12px;
+				border-top: 1px solid var(--line);
+				color: var(--soft);
+				font-size: 11px;
+				display: flex;
+				justify-content: space-between;
+			}
+			#notice {
+				position: fixed;
+				left: 50%;
+				bottom: max(14px, env(safe-area-inset-bottom));
+				transform: translateX(-50%);
+				padding: 6px 12px;
+				border-radius: 20px;
+				background: rgb(34 48 58 / 0.88);
+				color: #fff;
+				font-size: 12px;
+			}
+			#notice[hidden] {
+				display: none;
+			}
+			#welcome {
+				position: fixed;
+				inset: 0;
+				z-index: 10;
+				display: grid;
+				place-items: center;
+				background: #cfe1e3;
+				transition: opacity 0.9s ease;
+			}
+			/* While the map loads: the shield, rocking like a ship at anchor. The paragraph stays empty unless loading fails. */
+			#welcome {
+				align-content: center;
+				gap: 18px;
+			}
+			#welcome img {
+				width: min(132px, 34vw);
+				height: auto;
+				transform-origin: 50% 85%;
+				animation: rock 2.4s ease-in-out infinite;
+				filter: drop-shadow(0 6px 10px rgb(34 48 58 / 0.18));
+			}
+			@keyframes rock {
+				0%,
+				100% {
+					transform: rotate(-4deg);
+				}
+				50% {
+					transform: rotate(4deg) translateY(-3px);
+				}
+			}
+			@media (prefers-reduced-motion: reduce) {
+				#welcome img {
+					animation: none;
+				}
+			}
+			#welcome p {
+				margin: 0;
+				padding: 0 24px;
+				max-width: 420px;
+				text-align: center;
+				font-size: 15px;
+				color: #40525d;
+			}
+			#welcome p:empty {
+				display: none;
+			}
+			#logo {
+				flex: none;
+			}
+			#welcome.open {
+				opacity: 0;
+				pointer-events: none;
+			}
+			@media (max-width: 520px) {
+				#hud {
+					top: auto;
+					bottom: max(12px, env(safe-area-inset-bottom));
+					width: calc(100vw - 24px);
+					max-height: 46dvh;
+				}
+				#notice {
+					bottom: auto;
+					top: max(14px, env(safe-area-inset-top));
+				}
+			}
+		</style>
+	</head>
+	<body>
+		<!-- Bottom to top: the map, the night's darkness multiplied over it, the cars, then lights and labels (which
+		     the night must not dim), then the aircraft on the canvas that also takes the pointer. -->
+		<canvas id="base"></canvas>
+		<div id="night"></div>
+		<canvas id="cars"></canvas>
+		<canvas id="over"></canvas>
+		<canvas id="live"></canvas>
+
+		<aside id="hud" aria-label="Airport and aircraft">
+			<section id="airport-page" class="page">
+				<header>
+					<img id="logo" src="/logo.svg" alt="" width="30" height="30" />
+					<h1>Live LPPR<small>Francisco Sá Carneiro Airport</small></h1>
+					<button id="labels" class="icon" type="button" aria-label="Show names" aria-pressed="false" title="Names (L)">
+						<svg viewBox="0 0 16 16"><path d="M2.5 8.4V2.5h5.9l5.6 5.6-5.9 5.9z" /><circle cx="5.6" cy="5.6" r="0.9" /></svg>
+					</button>
+					<button id="collapse" class="icon" type="button" aria-label="Collapse panel" aria-expanded="true">
+						<svg viewBox="0 0 16 16"><path d="M4 10l4-4 4 4" /></svg>
+					</button>
+				</header>
+				<div class="body">
+					<p id="intro">A small live model of Francisco Sá Carneiro Airport in Porto. The aircraft, the weather and the daylight are real. Click a plane to see where it is going.</p>
+					<input id="search" type="search" placeholder="Flight, callsign or registration" aria-label="Find a flight by callsign or registration" autocomplete="off" spellcheck="false" />
+					<dl class="facts">
+						<dt>Local time</dt>
+						<dd id="clock">–</dd>
+						<dt>Runway in use</dt>
+						<dd id="runway">–</dd>
+						<dt>Wind</dt>
+						<dd id="wind">–</dd>
+						<dt>Weather</dt>
+						<dd id="wx">–</dd>
+						<dt>In the air nearby</dt>
+						<dd id="count-air">–</dd>
+						<dt>On the ground</dt>
+						<dd id="count-ground">–</dd>
+						<dt>Trains on the map</dt>
+						<dd id="count-trains">–</dd>
+					</dl>
+					<p id="trains-note">The trains are estimated from the timetables of CP and Metro do Porto, not tracked live. They run to the usual pattern of each line, so a late or cancelled train still shows on time.</p>
+					<details open>
+						<summary>Aircraft <span id="flights-count"></span></summary>
+						<ul id="flights"></ul>
+						<p id="flights-empty" hidden>No aircraft in range right now.</p>
+					</details>
+					<details>
+						<summary>METAR</summary>
+						<p id="metar">–</p>
+					</details>
+					<details>
+						<summary>Attribution</summary>
+						<p id="credits">
+							Map data © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap</a> contributors<br />
+							Terrain: <a href="https://github.com/tilezen/joerd/blob/master/docs/attribution.md" target="_blank" rel="noopener">Mapzen Terrain Tiles</a>, produced using Copernicus data and information funded by the European Union (EU-DEM layers); SRTM and GMTED2010 courtesy of the U.S. Geological Survey; ETOPO1 from NOAA<br />
+							Aircraft positions: <a href="https://adsb.fi" target="_blank" rel="noopener">adsb.fi</a> or <a href="https://adsb.lol" target="_blank" rel="noopener">adsb.lol</a> (ODbL), whichever answers<br />
+							Routes and airframes: <a href="https://www.adsbdb.com" target="_blank" rel="noopener">adsbdb</a><br />
+							Weather: <a href="https://aviationweather.gov" target="_blank" rel="noopener">aviationweather.gov</a><br />
+							Trains: estimated from the usual timetables of CP and Metro do Porto, not live positions<br />
+							Not for navigation. Routes come from a community database and can be wrong.
+						</p>
+					</details>
+				</div>
+			</section>
+
+			<section id="plane-page" class="page" hidden>
+				<header>
+					<button id="back" class="icon" type="button" aria-label="Back to the airport">
+						<svg viewBox="0 0 16 16"><path d="M10 3L5 8l5 5" /></svg>
+					</button>
+					<h2 id="callsign"></h2>
+					<button id="follow" class="icon" type="button" aria-label="Follow this aircraft" aria-pressed="false" title="Follow">
+						<svg viewBox="0 0 16 16"><circle cx="8" cy="8" r="2.2" /><path d="M8 1.5v2.3M8 12.2v2.3M1.5 8h2.3M12.2 8h2.3" /></svg>
+					</button>
+				</header>
+				<div class="body">
+					<div id="airline"></div>
+					<div id="route" hidden>
+						<div><b id="from"></b><small id="from-name"></small></div>
+						<span>→</span>
+						<div><b id="to"></b><small id="to-name"></small></div>
+					</div>
+					<p><span id="status"></span></p>
+					<dl class="facts">
+						<dt>Aircraft</dt>
+						<dd id="p-type"></dd>
+						<dt>Registration</dt>
+						<dd id="p-reg"></dd>
+						<dt>Operator</dt>
+						<dd id="p-owner"></dd>
+						<dt>Altitude</dt>
+						<dd id="p-alt"></dd>
+						<dt>Ground speed</dt>
+						<dd id="p-gs"></dd>
+						<dt>Vertical speed</dt>
+						<dd id="p-vs"></dd>
+						<dt>Heading</dt>
+						<dd id="p-hdg"></dd>
+						<dt>Squawk</dt>
+						<dd id="p-squawk"></dd>
+					</dl>
+				</div>
+				<footer><span id="p-fresh"></span><span id="p-source">adsb.fi</span></footer>
+			</section>
+		</aside>
+
+		<div id="notice" role="status" hidden></div>
+		<div id="welcome" role="status" aria-label="Loading the map">
+			<img src="/logo.svg" alt="" width="132" height="132" fetchpriority="high" />
+			<p></p>
+		</div>
+		<script type="module" src="/app.js"></script>
+	</body>
+</html>

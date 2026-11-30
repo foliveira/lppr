@@ -1,0 +1,8 @@
+# Response headers for the static files on Cloudflare (the local Node server sets its own).
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
+
+# The baked map changes only when it is rebuilt.
+/data/*
+  Cache-Control: public, max-age=3600

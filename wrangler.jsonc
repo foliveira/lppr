@@ -1,0 +1,30 @@
+// Cloudflare Workers configuration. Deploy with `npm run deploy` (needs `npx wrangler login` once).
+{
+	"$schema": "node_modules/wrangler/config-schema.json",
+	"name": "lppr",
+	"main": "src/worker.mjs",
+	"compatibility_date": "2026-11-01",
+	// The site's address. No domain is set yet, so the site is served at the Worker's *.workers.dev address. To use
+	// a domain of your own (it has to be in the same Cloudflare account), replace the two lines below with:
+	//   "routes": [{ "pattern": "lppr.live", "custom_domain": true }],
+	//   "workers_dev": false,
+	// `custom_domain` makes Cloudflare create the DNS record and certificate itself. With a route set and
+	// `workers_dev` off, the site and the feeder's way in exist at that one address only.
+	"workers_dev": true,
+	"preview_urls": false,
+	// public/ is uploaded as static assets and served without running the Worker. Anything that is not a file there
+	// (the /api/ routes) goes to src/worker.mjs.
+	"assets": {
+		"directory": "./public",
+		"binding": "ASSETS",
+		"not_found_handling": "404-page"
+	},
+	// The single object that polls the upstream services for everyone (src/worker.mjs, src/hub.mjs).
+	"durable_objects": {
+		"bindings": [{ "name": "HUB", "class_name": "FeedHub" }]
+	},
+	"migrations": [{ "tag": "v1", "new_sqlite_classes": ["FeedHub"] }],
+	// The open aircraft feeds do not serve Cloudflare Workers well, so the aircraft are pushed in by the feeder (see
+	// the README). It is let in by a secret, which is not kept in this file: npx wrangler secret put FEED_TOKEN
+	"observability": { "enabled": true }
+}
