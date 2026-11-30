@@ -41,14 +41,17 @@
 				width: 100%;
 				height: 100%;
 			}
-			/* Sized and placed by app.js, beyond the screen's edges, and moved with transforms while the camera moves. */
 			#base,
+			#cars,
 			#over {
 				pointer-events: none;
-				will-change: transform;
 			}
-			#cars {
-				pointer-events: none;
+			/* Larger than the screen, sized by app.js, and kept under the camera with a transform (see its tiles). */
+			#base,
+			#over {
+				inset: 0 auto auto 0;
+				transform-origin: 0 0;
+				will-change: transform;
 			}
 			#night {
 				position: fixed;

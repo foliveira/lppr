@@ -2,9 +2,9 @@
 //
 // Five layers, bottom to top (see index.html): #base is the map; #night is a multiply tint that follows the sun;
 // #cars is redrawn every frame with the trains and the cars; #over holds what the night must not dim (lights,
-// labels); #live is redrawn every frame with the aircraft and takes the pointer. #base and #over are slow to draw at wide views, so while the camera moves they are not redrawn: the
-// last drawing is moved and scaled with a CSS transform (they are drawn with a margin beyond the screen's edges for
-// this), and drawn again only when that no longer looks right (see frame()).
+// labels); #live is redrawn every frame with the aircraft and takes the pointer. #base and #over are slow to draw,
+// so they are kept as square tiles, drawn one or a few in a frame and copied onto the two canvases, which follow the
+// camera with a CSS transform (see the tiles, below).
 //
 // The map is seen at an angle, as a model on a table (iso.js has the projection). Ground layers stay in world metres
 // and are drawn through the projection matrix; the buildings are prepared once in iso space (buildings.js). The
@@ -51,8 +51,6 @@ let dpr = 1
 let map = null
 let paths = null
 let night = 0
-let dirty = true // #base and #over must be drawn again at the next frame
-let margin = 0 // CSS pixels drawn beyond each edge of the screen on #base and #over
 const cam = { x: 0, y: 0, z: 0.2 }
 
 // The names on the map (places, buildings, stations) are off until asked for: with the button in the panel, the L
@@ -75,7 +73,7 @@ function setLabels(on) {
 	} catch {
 		// Not remembered, then.
 	}
-	dirty = true
+	redraw(true)
 }
 
 // ---------------------------------------------------------------- map geometry
@@ -97,25 +95,43 @@ const lines = (features) => {
 	return path
 }
 
-// The big city layers are cut into square cells, each one path, so a zoomed-in view draws only the cells in it.
+// The big city layers are cut into square cells, each one path, so that only the cells in view are drawn. A cell
+// keeps the box around what is in it, on the flat map. A feature larger than a cell is a cell by itself: it would
+// make the box of the others it was put with as large as its own, and have them drawn where they are not seen.
 const CELL = 600
-const PAD = 500 // how far a feature may reach outside the cell its first point is in
 function chunked(features, add) {
 	const cells = new Map()
-	for (const f of features) {
-		const first = Array.isArray(f[0]) ? f[0] : f
-		const cx = Math.floor(first[0] / CELL)
-		const cy = Math.floor(first[1] / CELL)
-		const key = cx + ',' + cy
+	features.forEach((f, n) => {
+		const box = { x0: Infinity, y0: Infinity, x1: -Infinity, y1: -Infinity }
+		for (const r of Array.isArray(f[0]) ? f : [f]) {
+			for (let i = 0; i < r.length; i += 2) {
+				box.x0 = Math.min(box.x0, r[i])
+				box.x1 = Math.max(box.x1, r[i])
+				box.y0 = Math.min(box.y0, r[i + 1])
+				box.y1 = Math.max(box.y1, r[i + 1])
+			}
+		}
+		const key = box.x1 - box.x0 > CELL || box.y1 - box.y0 > CELL ? n : Math.floor((box.x0 + box.x1) / 2 / CELL) + ',' + Math.floor((box.y0 + box.y1) / 2 / CELL)
 		let cell = cells.get(key)
-		if (!cell) cells.set(key, (cell = { x: cx * CELL, y: cy * CELL, path: new Path2D() }))
+		if (!cell) cells.set(key, (cell = { ...box, path: new Path2D() }))
+		cell.x0 = Math.min(cell.x0, box.x0)
+		cell.x1 = Math.max(cell.x1, box.x1)
+		cell.y0 = Math.min(cell.y0, box.y0)
+		cell.y1 = Math.max(cell.y1, box.y1)
 		add(cell.path, f)
-	}
+	})
 	return [...cells.values()]
 }
 function visible(cells, view) {
-	return cells.filter((c) => c.x + CELL + PAD > view.x0 && c.x - PAD < view.x1 && c.y + CELL + PAD > view.y0 && c.y - PAD < view.y1)
+	// A line is drawn beyond the box around its points by half its width: a road's 15 metres, or the two or three
+	// pixels that the thinnest lines are kept at from far away.
+	const pad = 15 + 2 / cam.z
+	return cells.filter((c) => c.x1 + pad > view.x0 && c.x0 - pad < view.x1 && c.y1 + pad > view.y0 && c.y0 - pad < view.y1)
 }
+// The shadows come in cells by where each building or tree stands (buildings.js, trees.js): their box is the cell
+// and as far beyond it as the largest building and its shadow reach.
+const SHADOW_REACH = 500
+const boxed = (cells) => cells.map((c) => ({ path: c.path, x0: c.x - SHADOW_REACH, y0: c.y - SHADOW_REACH, x1: c.x + CELL + SHADOW_REACH, y1: c.y + CELL + SHADOW_REACH }))
 
 // The map is a slab standing on a table: a rectangle with rounded corners, cut out of the ground. Its outline is kept
 // as a polygon, so that the slab's front sides can be built from it, showing the ground in section down to a flat
@@ -278,7 +294,8 @@ function buildPaths(landmarks, trees) {
 		jetBridges: lines(map.jetBridges),
 		buildings,
 		trees: planted,
-		shadows: together(buildings.shadows, planted.shadows),
+		// From far away, from nearer, and with the trees' shadows.
+		shadows: [buildings.wideShadows, buildings.shadows, together(buildings.shadows, planted.shadows)].map(boxed),
 	}
 }
 // The buildings' shadows and the trees', cell by cell, each cell one path: filled as one shape, the ground is not
@@ -370,19 +387,20 @@ function zoomAt(sx, sy, factor) {
 function resize() {
 	W = innerWidth
 	H = innerHeight
-	dpr = Math.min(devicePixelRatio || 1, 2)
-	// Enough for a short drag, while the drawing (1.9 times the screen's area on a laptop, which takes as much longer
-	// to draw) and its memory stay within reason.
-	margin = Math.round(Math.min(200, 0.15 * Math.max(W, H)))
+	const scale = Math.min(devicePixelRatio || 1, 2)
+	// The tiles are made of the screen's pixels: with pixels of another size they are all drawn again.
+	if (scale !== dpr) forget()
+	dpr = scale
 	live.width = carsCanvas.width = Math.round(W * dpr)
 	live.height = carsCanvas.height = Math.round(H * dpr)
-	for (const c of [base, over]) {
-		c.width = Math.round((W + 2 * margin) * dpr)
-		c.height = Math.round((H + 2 * margin) * dpr)
-		Object.assign(c.style, { inset: 'auto', left: `${-margin}px`, top: `${-margin}px`, width: `${W + 2 * margin}px`, height: `${H + 2 * margin}px`, transformOrigin: `${W / 2 + margin}px ${H / 2 + margin}px` })
-	}
+	// #base and #over reach beyond the screen's edges (see the tiles).
+	base.width = over.width = live.width + 2 * RING
+	base.height = over.height = live.height + 2 * RING
+	for (const c of [base, over]) Object.assign(c.style, { width: `${base.width / dpr}px`, height: `${base.height / dpr}px` })
 	constrain()
-	dirty = true
+	// The two are empty again: they are filled from the tiles at the next frame.
+	pic = null
+	urgent = true
 }
 function home() {
 	// The whole airfield beside the panel: right of it on wide screens, above it on phones, where it sits at the
@@ -395,7 +413,7 @@ function home() {
 	const v = (f.v0 + f.v1) / 2 + below / 2 / cam.z
 	;[cam.x, cam.y] = ground(u, v)
 	constrain()
-	dirty = true
+	urgent = true
 }
 
 // ---------------------------------------------------------------- the map
@@ -429,8 +447,7 @@ const C = {
 	bridgeEdge: '#8f989f',
 }
 
-function drawBase() {
-	const c = ctxBase
+function drawBase(c) {
 	const z = cam.z
 	// A width in metres that never gets thinner than about `min` pixels (the ground is squashed, so a little more).
 	const px = (metres, min) => Math.max(metres, min / (z * 0.8))
@@ -595,7 +612,7 @@ function drawBase() {
 	// The buildings' shadows, one path for each cell, so that where two overlap the ground is not darkened twice.
 	// The trees' shadows join them once the trees are drawn as trees: from further away they are too small to see
 	// and, being so many, slow to fill.
-	fillCells(z < 0.2 ? paths.buildings.wideShadows : z < NEAR ? paths.buildings.shadows : paths.shadows, C.shadow)
+	fillCells(paths.shadows[z < 0.2 ? 0 : z < NEAR ? 1 : 2], C.shadow)
 
 	// Jet bridges are walkways about 4 m up: their shadow on the apron, then the bridge itself.
 	const BRIDGE = 4
@@ -633,6 +650,8 @@ function drawBase() {
 
 // ---------------------------------------------------------------- lights and labels
 
+let painted = 0 // how much the last drawOver() painted
+
 function dots(c, data, step, colour, radius) {
 	c.fillStyle = typeof colour === 'string' ? colour : '#fff'
 	const r = Math.max(radius * cam.z, 0.9)
@@ -641,7 +660,8 @@ function dots(c, data, step, colour, radius) {
 		if (typeof colour === 'function') c.fillStyle = colour(i / step, data[i + 2])
 		const sx = a * data[i] + cc * data[i + 1] + e
 		const sy = b * data[i] + d * data[i + 1] + f
-		if (sx < -4 || sy < -4 || sx > W + 4 || sy > H + 4) continue
+		if (sx < -r - 1 || sy < -r - 1 || sx > W + r + 1 || sy > H + r + 1) continue
+		painted++
 		if (r < 1.6) c.fillRect(sx - r, sy - r, r * 2, r * 2)
 		else {
 			c.beginPath()
@@ -651,8 +671,17 @@ function dots(c, data, step, colour, radius) {
 	}
 }
 
+// Text centred on a point of the screen. It is left out where none of it would show: a tile draws only the names
+// that reach into it, and a name across the edge of two tiles is drawn on both.
+const widths = new Map()
 function label(c, text, sx, sy, { size = 11, weight = 600, fill = '#22303a', halo = 'rgb(255 255 255 / 0.85)' } = {}) {
+	if (sy < -size || sy > H + size) return
 	c.font = `${weight} ${size}px system-ui, sans-serif`
+	const key = `${weight} ${size} ${text}`
+	let half = widths.get(key)
+	if (half === undefined) widths.set(key, (half = c.measureText(text).width / 2 + 3))
+	if (sx + half < 0 || sx - half > W) return
+	painted++
 	c.textAlign = 'center'
 	c.textBaseline = 'middle'
 	if (halo) {
@@ -665,14 +694,16 @@ function label(c, text, sx, sy, { size = 11, weight = 600, fill = '#22303a', hal
 	c.fillText(text, sx, sy)
 }
 
-function drawOver() {
-	const c = ctxOver
+// Sets `painted` to whether anything was painted, for the tiles.
+function drawOver(c) {
 	const z = cam.z
 	screen(c)
 	c.clearRect(0, 0, W, H)
 	const view = worldView()
+	painted = 0
 
 	if (night > 0.12) {
+		painted++
 		c.save()
 		c.globalAlpha = night
 		world(c)
@@ -704,6 +735,7 @@ function drawOver() {
 	}
 
 	screen(c)
+	const NAME = 400 // further than half the longest name reaches from its point, in pixels; label() does the rest
 	const on = (x, y, pad = 40, h = 0) => {
 		const [sx, sy] = toScreen(x, y, h)
 		return sx > -pad && sy > -pad && sx < W + pad && sy < H + pad ? [sx, sy] : null
@@ -721,6 +753,7 @@ function drawOver() {
 			const p = on(t.x, t.y)
 			if (!p) continue
 			const w = c.measureText(t.ref).width + 7
+			painted++
 			c.fillStyle = '#23272b'
 			c.beginPath()
 			c.roundRect(p[0] - w / 2, p[1] - 7, w, 14, 3)
@@ -744,7 +777,7 @@ function drawOver() {
 	for (const l of labels ? map.labels : []) {
 		if (l.kind === 'apron' ? z < 0.6 || z > 2.5 : l.kind === 'building' ? z < 0.5 : l.kind === 'landmark' ? z < 0.3 : z < 0.14) continue
 		// Names of buildings sit on their roofs.
-		const p = on(l.x, l.y, 80, l.h || 0)
+		const p = on(l.x, l.y, NAME, l.h || 0)
 		if (!p) continue
 		if (l.kind === 'terminal') label(c, l.text, p[0], p[1], { size: z > 0.5 ? 13 : 11, weight: 700, fill: ink, halo })
 		else if (l.kind === 'landmark') label(c, l.text, p[0], p[1] - 10, { size: 11, weight: 600, fill: dark ? '#d5dce2' : '#4f5a64', halo })
@@ -753,13 +786,16 @@ function drawOver() {
 	if (z > 0.11) {
 		// The stations' markers stay when the names are off.
 		const stop = (s, colour, letter) => {
-			const p = on(s.x, s.y, 60)
+			const p = on(s.x, s.y, NAME)
 			if (!p) return
-			c.fillStyle = colour
-			c.beginPath()
-			c.arc(p[0], p[1], 6, 0, Math.PI * 2)
-			c.fill()
-			label(c, letter, p[0], p[1] + 0.5, { size: 8, weight: 700, fill: '#fff', halo: null })
+			if (p[0] > -8 && p[1] > -8 && p[0] < W + 8 && p[1] < H + 8) {
+				painted++
+				c.fillStyle = colour
+				c.beginPath()
+				c.arc(p[0], p[1], 6, 0, Math.PI * 2)
+				c.fill()
+				label(c, letter, p[0], p[1] + 0.5, { size: 8, weight: 700, fill: '#fff', halo: null })
+			}
 			if (labels && z > 0.2) label(c, s.name, p[0], p[1] + 14, { size: 10, weight: 500, fill: ink, halo })
 		}
 		for (const s of map.metroStations) stop(s, '#1f5fa8', 'M')
@@ -833,7 +869,7 @@ function updateNight() {
 	if (next === night) return
 	night = next
 	$('night').style.opacity = String(0.8 * night)
-	dirty = true
+	redraw()
 }
 
 const POINTS = t('compass').split(' ')
@@ -1896,7 +1932,7 @@ function showPlane(hex) {
 		;[cam.x, cam.y] = aim(p)
 		cam.z = Math.max(cam.z, p.ground ? 0.9 : 0.3)
 		constrain()
-		dirty = true
+		urgent = true
 	}
 }
 
@@ -2082,7 +2118,8 @@ let lastSlow = 0
 
 function frame(time) {
 	requestAnimationFrame(frame)
-	const dt = Math.min(0.1, (time - lastFrame) / 1000 || 0.016)
+	const took = time - lastFrame
+	const dt = Math.min(0.1, took / 1000 || 0.016)
 	lastFrame = time
 	if (clockOffset !== null) {
 		const T = Date.now() + clockOffset - DELAY
@@ -2105,76 +2142,267 @@ function frame(time) {
 		if (selected) updatePlanePanel()
 	}
 	moveClouds(dt)
-	if (cam.x !== seen.x || cam.y !== seen.y || cam.z !== seen.z) {
+	const moved = cam.x !== seen.x || cam.y !== seen.y || cam.z !== seen.z
+	if (moved) {
 		// Which way the camera is going on screen, in pixels per frame, smoothed.
 		motion[0] = motion[0] * 0.6 + (isoU(cam.x, cam.y) - isoU(seen.x, seen.y)) * cam.z * 0.4
 		motion[1] = motion[1] * 0.6 + (isoV(cam.x, cam.y) - isoV(seen.x, seen.y)) * cam.z * 0.4
 		lastMove = time
 		Object.assign(seen, cam)
 	}
-	const resting = time - lastMove > 150
-	if (dirty) render(time)
-	else if (cam.x !== drawn.x || cam.y !== drawn.y || cam.z !== drawn.z) {
-		// Drawn again when the drawing no longer covers the screen, or would be blurred by being scaled up, or is
-		// scaled and the camera rests (every second, too, during a long zoom). A drawing that is only moved stays as
-		// it is until it runs out, or the camera rests with less than a third of the margin left on some side.
-		const d = drift()
-		if (d.spare < 0 || d.k > 1.5 || (d.k !== 1 && (resting || time - drawnAt > 1000)) || (resting && d.spare < margin / 3)) render(time, !resting)
-	}
-	const d = drift()
-	const transform = d.k === 1 && !d.tx && !d.ty ? '' : `translate(${d.tx}px, ${d.ty}px) scale(${d.k})`
-	if (transform !== shown) base.style.transform = over.style.transform = shown = transform
+	// At rest once the camera has not moved for a moment (and not in this frame, however long the last one took).
+	tiles(time, !moved && time - lastMove > 150, took)
 	drawCars(dt, time)
 	drawLive(time)
 }
 
-// The camera #base and #over were last drawn with, the camera at the last frame, and when each changed.
-const drawn = { x: 0, y: 0, z: 0 }
-const seen = { x: 0, y: 0, z: 0 }
-const motion = [0, 0]
-let drawnAt = 0
-let lastMove = 0
-let shown = '' // the CSS transform on #base and #over
+// ---------------------------------------------------------------- tiles
 
-// The last drawing of #base and #over, moved and scaled about the middle of the screen to where the camera is now,
-// and how far it still reaches beyond the screen's edges (`spare`, pixels). Moved only, it is as sharp as when drawn
-// if it moves by whole pixels of the canvas.
-function drift() {
-	const k = cam.z / drawn.z
-	let tx = cam.z * (isoU(drawn.x, drawn.y) - isoU(cam.x, cam.y))
-	let ty = cam.z * (isoV(drawn.x, drawn.y) - isoV(cam.x, cam.y))
-	if (k === 1) {
-		tx = Math.round(tx * dpr) / dpr
-		ty = Math.round(ty * dpr) / dpr
-	}
-	const spare = Math.min(k * (W / 2 + margin) - W / 2 - Math.abs(tx), k * (H / 2 + margin) - H / 2 - Math.abs(ty))
-	return { k, tx, ty, spare }
+// #base and #over are put together from square tiles. A tile is drawn once, with drawBase() and drawOver() and the
+// camera over its middle, and then only copied onto the two canvases, so the camera can move without anything being
+// drawn again but the tiles that come into view, one or two in a frame. (The whole screen used to be drawn again
+// every so often, and a drag stopped while it was.) The tiles of one zoom make a sheet: its pixels are the screen's
+// at that zoom, counted from the origin of iso space, and tile (i, j) holds the pixels from TILE * i and TILE * j on.
+//
+// The two canvases reach a little beyond the screen's edges and follow the camera with a CSS transform, which costs
+// nothing to draw. The tiles are copied onto them again when a drag has used that margin up. While the zoom changes
+// the transform scales them; a new sheet is begun when that no longer looks right, and what the canvases show is
+// then scaled to the new zoom, once, to stay under the new sheet's tiles until they are drawn.
+const TILE = 512 // device pixels on a side
+const RING = TILE / 2 // how far beyond the screen's edges tiles are made ahead of a drag, and the canvases reach
+const idle = [] // tiles no longer kept, their canvases to be used again
+const clear = [] // canvases for #over's part of a tile, likewise: most tiles have nothing there by day
+let sheet = null // { z, at, tiles }: the tiles by 'i,j', each { i, j, base, over, fresh }
+let pic = null // where the sheet's pixel (0, 0) lies on #base and #over, in their pixels
+let had = null // the part of the sheet, in its pixels, for which they have something to show under a missing tile
+let urgent = true // the camera has jumped, or the map has changed under it: the screen's tiles are drawn at once
+let shown = '' // the CSS transform on #base and #over
+let buffer = null // a canvas to copy #base or #over through when what it shows is moved
+let pace = 4 // how many tiles are drawn in a frame while the camera rests or the screen has a hole
+let drawing = false // the last frame drew tiles
+const seen = { x: 0, y: 0, z: 0 } // the camera at the last frame
+const motion = [0, 0]
+let lastMove = 0
+
+// The map has changed (the night, the names): every tile is drawn again, in place, and at once if asked.
+function redraw(now = false) {
+	for (const t of sheet?.tiles.values() ?? []) t.fresh = false
+	urgent ||= now
 }
 
-// Draws #base and #over as if the screen were larger by the margin on every side. The canvases reach that far beyond
-// the screen's edges, so the middle of the drawing is the middle of the screen. While the camera is moving, the
-// drawing is made a little ahead of it, so that it lasts longer in the direction it is going.
-function render(time, moving = false) {
-	dirty = false
+// A phone's browser has little memory for canvases, and gives it back only when they are emptied.
+const empty = (c) => c && (c.canvas.width = 0)
+function drop(list, keep = 24) {
+	idle.push(...list)
+	for (const t of idle.splice(keep)) {
+		empty(t.base)
+		empty(t.over)
+	}
+	clear.splice(4).forEach(empty)
+}
+function forget() {
+	if (sheet) idle.push(...sheet.tiles.values())
+	drop([], 0)
+	sheet = pic = null
+	urgent = true
+}
+
+// Where a sheet lies on the screen now: its pixel n is at o + n * k, in device pixels. Shown at its own zoom it
+// lies on whole pixels, as sharp as it was drawn.
+function placed(z) {
+	const k = cam.z / z
+	const x = dpr * (W / 2 - cam.z * isoU(cam.x, cam.y))
+	const y = dpr * (H / 2 - cam.z * isoV(cam.x, cam.y))
+	return k === 1 ? { k, x: Math.round(x), y: Math.round(y) } : { k, x, y }
+}
+// The tiles of the sheet that reach within `pad` device pixels of the screen.
+function reach(pad = 0) {
+	const { k, x, y } = placed(sheet.z)
+	const size = TILE * k
+	return { i0: Math.floor((-pad - x) / size), i1: Math.ceil((live.width + pad - x) / size) - 1, j0: Math.floor((-pad - y) / size), j1: Math.ceil((live.height + pad - y) / size) - 1 }
+}
+const within = (r, i, j) => i >= r.i0 && i <= r.i1 && j >= r.j0 && j <= r.j1
+const holds = (a, b) => a && a.x0 <= b.x0 && a.y0 <= b.y0 && a.x1 >= b.x1 && a.y1 >= b.y1
+
+function drawTile(t) {
 	const at = { ...cam }
-	const speed = Math.hypot(motion[0], motion[1])
-	if (moving && speed > 0.5) {
-		const [dx, dy] = ground((motion[0] / speed) * margin * 0.6 / cam.z, (motion[1] / speed) * margin * 0.6 / cam.z)
-		cam.x += dx
-		cam.y += dy
-	}
-	W += 2 * margin
-	H += 2 * margin
+	const [w, h] = [W, H]
+	const size = TILE / dpr
+	const part = t.over || clear.pop() || document.createElement('canvas').getContext('2d')
+	if (part.canvas.width !== TILE) part.canvas.width = part.canvas.height = TILE
+	;[cam.x, cam.y] = ground(((t.i + 0.5) * size) / sheet.z, ((t.j + 0.5) * size) / sheet.z)
+	cam.z = sheet.z
+	W = H = size
 	try {
-		drawBase()
-		drawOver()
+		drawBase(t.base)
+		drawOver(part)
 	} finally {
-		W -= 2 * margin
-		H -= 2 * margin
-		Object.assign(drawn, cam)
 		Object.assign(cam, at)
+		W = w
+		H = h
 	}
-	drawnAt = time
+	// With no light or name on it, the tile needs no canvas for them.
+	t.over = painted ? part : null
+	if (!painted) clear.push(part)
+	t.fresh = true
+}
+
+// What #base and #over show, moved to (x, y) and made w by h, with the table around it on #base and nothing on
+// #over. Without the size, nothing is kept.
+function move(x, y, w, h) {
+	if (w && (!buffer || buffer.canvas.width !== base.width || buffer.canvas.height !== base.height)) {
+		buffer ||= document.createElement('canvas').getContext('2d')
+		buffer.canvas.width = base.width
+		buffer.canvas.height = base.height
+	}
+	for (const c of [ctxBase, ctxOver]) {
+		if (w) {
+			buffer.clearRect(0, 0, base.width, base.height)
+			buffer.drawImage(c.canvas, 0, 0)
+		}
+		if (c === ctxBase) c.fillRect(0, 0, base.width, base.height)
+		else c.clearRect(0, 0, base.width, base.height)
+		if (w) c.drawImage(buffer.canvas, x, y, w, h)
+	}
+}
+// A tile onto the canvases, or the bare table where there is none.
+function copy(i, j, t) {
+	const x = pic.x + i * TILE
+	const y = pic.y + j * TILE
+	if (t) ctxBase.drawImage(t.base.canvas, x, y)
+	else ctxBase.fillRect(x, y, TILE, TILE)
+	ctxOver.clearRect(x, y, TILE, TILE)
+	if (t?.over) ctxOver.drawImage(t.over.canvas, x, y)
+}
+// The canvases as a part of the sheet, in its pixels, and the part of `had` that they still hold.
+const spread = () => ({ x0: -pic.x, y0: -pic.y, x1: base.width - pic.x, y1: base.height - pic.y })
+function held() {
+	const f = spread()
+	return had && { x0: Math.max(had.x0, f.x0), y0: Math.max(had.y0, f.y0), x1: Math.min(had.x1, f.x1), y1: Math.min(had.y1, f.y1) }
+}
+
+// Once in every frame: begins a new sheet if one is wanted, draws some of the tiles that are missing or out of date,
+// lets go of those left behind, and brings #base and #over up to date. `took` is how long the last frame took.
+function tiles(time, resting, took) {
+	// Fewer tiles in a frame where the last ones made theirs long, more again where they did not.
+	if (drawing) pace = took > 34 ? Math.max(1, pace - 1) : took < 20 ? Math.min(4, pace + 1) : pace
+	ctxBase.setTransform(1, 0, 0, 1, 0, 0)
+	ctxOver.setTransform(1, 0, 0, 1, 0, 0)
+	ctxBase.fillStyle = C.table
+	// A new sheet when this one would be blurred by being scaled up, or leave too much of the screen empty scaled
+	// down, or is scaled and the camera rests (every second, too, during a long zoom).
+	const k = sheet ? cam.z / sheet.z : 0
+	if (!sheet || (k !== 1 && (urgent || resting || k > 1.5 || k < 0.7 || time - sheet.at > 1000))) {
+		const to = placed(cam.z)
+		const next = { x: to.x + RING, y: to.y + RING }
+		if (sheet && pic) {
+			move(next.x - pic.x * k, next.y - pic.y * k, base.width * k, base.height * k)
+			const h = held()
+			had = h && { x0: h.x0 * k, y0: h.y0 * k, x1: h.x1 * k, y1: h.y1 * k }
+		} else {
+			move()
+			had = null
+		}
+		pic = next
+		if (sheet) drop(sheet.tiles.values())
+		sheet = { z: cam.z, at: time, tiles: new Map() }
+	}
+	const steady = cam.z === sheet.z
+	const on = reach()
+	const near = reach(steady ? RING : 0)
+	const at = placed(sheet.z)
+	// The middle of the screen as a tile's number, moved a tile ahead of the camera for the tiles beyond the edges.
+	const speed = Math.hypot(motion[0], motion[1])
+	const mi = (live.width / 2 - at.x) / (TILE * at.k) - 0.5
+	const mj = (live.height / 2 - at.y) / (TILE * at.k) - 0.5
+	const ai = mi + (speed > 0.5 ? motion[0] / speed : 0)
+	const aj = mj + (speed > 0.5 ? motion[1] / speed : 0)
+	// What to draw, the most wanted first: where the screen has nothing to show, where it shows what is left of the
+	// sheet before, where the tile is out of date, and then the same beyond the screen. While the zoom changes, only
+	// what is missing from the canvases as they lie: the sheet will not last, and its tiles are drawn for what they
+	// fill in until then.
+	const wanted = []
+	for (let j = near.j0; j <= near.j1; j++) {
+		for (let i = near.i0; i <= near.i1; i++) {
+			const t = sheet.tiles.get(i + ',' + j)
+			if (t?.fresh) continue
+			if (!steady && (t || !pic || pic.x + (i + 1) * TILE <= 0 || pic.x + i * TILE >= base.width || pic.y + (j + 1) * TILE <= 0 || pic.y + j * TILE >= base.height)) continue
+			const inside = within(on, i, j)
+			const hole = !t && !holds(had, { x0: i * TILE, y0: j * TILE, x1: (i + 1) * TILE, y1: (j + 1) * TILE })
+			wanted.push({ i, j, t, inside, hole, rank: (inside ? 0 : 4e6) + (t ? 2e6 : 0) + (hole ? 0 : 1e6) + (inside ? (i - mi) ** 2 + (j - mj) ** 2 : (i - ai) ** 2 + (j - aj) ** 2) })
+		}
+	}
+	wanted.sort((a, b) => a.rank - b.rank)
+	// All of the screen at once after a jump. Otherwise no frame is kept waiting for long: one tile in a frame while
+	// the camera moves, and a few while it rests or there is a hole on the screen.
+	const began = performance.now()
+	const most = resting || (wanted.length && wanted[0].inside && wanted[0].hole) ? pace : 1
+	const drew = []
+	for (const w of wanted) {
+		if (urgent ? !w.inside : drew.length >= most || (drew.length && performance.now() - began > 12)) break
+		let t = w.t
+		if (!t) {
+			t = idle.pop() || { base: document.createElement('canvas').getContext('2d', { alpha: false }), over: null }
+			if (t.base.canvas.width !== TILE) t.base.canvas.width = t.base.canvas.height = TILE
+			t.i = w.i
+			t.j = w.j
+			sheet.tiles.set(w.i + ',' + w.j, t)
+		}
+		drawTile(t)
+		drew.push(t)
+	}
+	urgent = false
+	drawing = drew.length > 0
+	// Tiles more than a tile beyond the screen are let go.
+	const kept = reach(TILE)
+	const gone = []
+	for (const [key, t] of sheet.tiles) {
+		if (within(kept, t.i, t.j)) continue
+		sheet.tiles.delete(key)
+		gone.push(t)
+	}
+	drop(gone)
+
+	// Whether there is a tile, of whatever age, for every part of the screen.
+	let whole = true
+	for (let j = on.j0; j <= on.j1 && whole; j++) for (let i = on.i0; i <= on.i1 && whole; i++) whole = sheet.tiles.has(i + ',' + j)
+	// How far the canvases reach beyond the screen on the side where that is least: RING all round when the screen
+	// is in their middle.
+	const dx = pic ? pic.x - at.x : -1
+	const dy = pic ? pic.y - at.y : -1
+	const margin = Math.min(dx, 2 * RING - dx, dy, 2 * RING - dy)
+	if (steady && (margin < 0 || (resting && margin < RING / 2))) {
+		// The screen back to the middle of the canvases, and every tile to its place there. Where one is missing on
+		// the screen, what the canvases showed there before moves along with the rest.
+		const next = { x: at.x + RING, y: at.y + RING }
+		if (!whole) {
+			had = pic && held()
+			if (pic) move(next.x - pic.x, next.y - pic.y, base.width, base.height)
+			else move()
+		}
+		pic = next
+		const f = spread()
+		let full = true
+		for (let j = Math.floor(f.y0 / TILE); j * TILE < f.y1; j++) {
+			for (let i = Math.floor(f.x0 / TILE); i * TILE < f.x1; i++) {
+				const t = sheet.tiles.get(i + ',' + j)
+				if (!t) full = false
+				if (t || whole) copy(i, j, t)
+			}
+		}
+		if (full) had = f
+	} else for (const t of drew) copy(t.i, t.j, t)
+	if (steady && whole) {
+		const view = { x0: -at.x, y0: -at.y, x1: live.width - at.x, y1: live.height - at.y }
+		if (!holds(had, view)) had = view
+		// Nothing is left to move along: the canvas for that can go until the next zoom.
+		if (resting && buffer) {
+			empty(buffer)
+			buffer = null
+		}
+	}
+	const transform = `translate(${(at.x - at.k * pic.x) / dpr}px, ${(at.y - at.k * pic.y) / dpr}px)` + (steady ? '' : ` scale(${at.k})`)
+	if (transform !== shown) base.style.transform = over.style.transform = shown = transform
 }
 
 async function start() {
@@ -2207,7 +2435,7 @@ async function start() {
 		;[cam.x, cam.y] = project(view[0], view[1])
 		cam.z = view[2]
 		constrain()
-		dirty = true
+		urgent = true
 	}
 	updateNight()
 	requestAnimationFrame(frame)
