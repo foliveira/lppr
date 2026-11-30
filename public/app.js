@@ -241,7 +241,7 @@ function buildPaths(landmarks, trees) {
 		shade: hillshade(),
 		lights: { taxi: raise(L.taxi, 3), edge: raise(L.edge, 2), rwy: raise(L.rwy, 2), approach: raise(L.approach, 3), papi: raise(L.papi, 2) },
 		helipads: map.helipads.map(([x, y]) => warp(x, y)),
-		field: isoBox(map.airfield),
+		fieldBox: isoBox(map.airfield),
 		water: polys(map.water),
 		sand: polys(map.sand || []),
 		quay: polys(map.quay || []),
@@ -249,7 +249,7 @@ function buildPaths(landmarks, trees) {
 		airfield: polys(map.airfield),
 		field: chunked(map.field || [], ringsPath),
 		green: chunked(map.green, ringsPath),
-				park: chunked(map.park || [], ringsPath),
+		park: chunked(map.park || [], ringsPath),
 		wood: chunked(map.wood, ringsPath),
 		scrub: chunked(map.scrub || [], ringsPath),
 		pitch: chunked(map.pitch, ringsPath),
@@ -383,7 +383,7 @@ function home() {
 	// bottom and can grow to 46% of the height.
 	const left = W > 760 ? 300 : 0
 	const below = W <= 520 ? H * 0.46 + 12 : 0
-	const f = paths.field
+	const f = paths.fieldBox
 	cam.z = clamp(Math.min((W - left - 30) / (f.u1 - f.u0), (H - below - 40) / (f.v1 - f.v0)), zoomMin(), ZOOM_MAX)
 	const u = (f.u0 + f.u1) / 2 - left / 2 / cam.z
 	const v = (f.v0 + f.v1) / 2 + below / 2 / cam.z
