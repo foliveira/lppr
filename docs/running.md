@@ -28,7 +28,7 @@ npm run deploy
 
 `npm install` is only needed for `wrangler`, the Cloudflare tool.
 
-The settings are in `wrangler.jsonc`. No domain is set there yet, so the site is served at the Worker's `workers.dev` address. The file says how to put it on a domain of your own.
+The settings are in `wrangler.jsonc`. The site is served at `lppr.live`. For this to work, the domain must be in the same Cloudflare account. Change the `routes` line to use your own domain.
 
 `npm run dev:worker` runs the Cloudflare version on your computer, on port 8787.
 

@@ -4,13 +4,11 @@
 	"name": "lppr",
 	"main": "src/worker.mjs",
 	"compatibility_date": "2026-11-01",
-	// The site's address. No domain is set yet, so the site is served at the Worker's *.workers.dev address. To use
-	// a domain of your own (it has to be in the same Cloudflare account), replace the two lines below with:
-	//   "routes": [{ "pattern": "lppr.live", "custom_domain": true }],
-	//   "workers_dev": false,
-	// `custom_domain` makes Cloudflare create the DNS record and certificate itself. With a route set and
-	// `workers_dev` off, the site and the feeder's way in exist at that one address only.
-	"workers_dev": true,
+	// The site's address. The domain has to be in the same Cloudflare account. `custom_domain` makes Cloudflare create
+	// the DNS record and certificate itself. With `workers_dev` off, the site and the feeder's way in exist at this one
+	// address only, not at the Worker's *.workers.dev address as well.
+	"routes": [{ "pattern": "lppr.live", "custom_domain": true }],
+	"workers_dev": false,
 	"preview_urls": false,
 	// public/ is uploaded as static assets and served without running the Worker. Anything that is not a file there
 	// (the /api/ routes) goes to src/worker.mjs.
